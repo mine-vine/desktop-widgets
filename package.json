@@ -4,14 +4,73 @@
   "description": "Desktop widgets for Windows",
   "main": "main.js",
   "scripts": {
-    "start": "electron ."
+    "start": "electron .",
+    "icon": "node build/make-icon.js",
+    "dist": "node build/make-icon.js && electron-builder --win"
   },
   "keywords": [],
   "type": "commonjs",
   "devDependencies": {
-    "electron": "^45.6.1"
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0"
   },
   "dependencies": {
     "koffi": "^3.4.1"
+  },
+  "author": "HaloMonkeyX",
+  "build": {
+    "appId": "com.desktopwidgets.app",
+    "productName": "Desktop Widgets",
+    "copyright": "HaloMonkeyX",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "desktop.js",
+      "wallpaper.js",
+      "renderer/**/*",
+      "helpers/**/*",
+      "package.json"
+    ],
+    "asarUnpack": [
+      "helpers/**/*",
+      "**/*.node"
+    ],
+    "compression": "maximum",
+    "electronLanguages": [
+      "ru",
+      "en-US"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "runAfterFinish": true,
+      "createDesktopShortcut": "always",
+      "createStartMenuShortcut": true,
+      "shortcutName": "Desktop Widgets",
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
+      "uninstallDisplayName": "Desktop Widgets",
+      "deleteAppDataOnUninstall": false,
+      "installerLanguages": [
+        "ru_RU"
+      ],
+      "language": "1049",
+      "artifactName": "DesktopWidgets-Setup-${version}.${ext}"
+    }
   }
 }

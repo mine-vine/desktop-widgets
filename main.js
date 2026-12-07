@@ -11,9 +11,15 @@ const { spawn, execFile } = require('child_process');
 const { pathToFileURL } = require('url');
 const desktop = require('./desktop');
 
+// папка настроек одна и та же у установленной версии и у запуска из исходников
+app.setPath('userData', path.join(app.getPath('appData'), 'desktop-widgets'));
 if (!app.requestSingleInstanceLock()) { app.quit(); process.exit(0); }
 
 const PRELOAD = path.join(__dirname, 'preload.js');
+// PowerShell не умеет читать из app.asar — в установленной версии скрипты лежат в app.asar.unpacked
+const HELPERS = path.join(__dirname.replace(/app\.asar$/, 'app.asar.unpacked'), 'helpers');
+// запуск вместе с Windows идёт с этим ключом: тогда окно настройки не открываем
+const AUTOSTART = '--autostart';
 let desk = null, editor = null, tray = null;
 const all = () => BrowserWindow.getAllWindows().filter((w) => !w.isDestroyed());
 const broadcast = (ch, data, except) => all().forEach((w) => { if (w.webContents !== except) w.webContents.send(ch, data); });
@@ -151,7 +157,7 @@ function trayIcon() {
   }
   return nativeImage.createFromBitmap(buf, { width: s, height: s });
 }
-const loginArgs = () => (app.isPackaged ? {} : { path: process.execPath, args: [path.resolve(__dirname)] });
+const loginArgs = () => (app.isPackaged ? { args: [AUTOSTART] } : { path: process.execPath, args: [path.resolve(__dirname), AUTOSTART] });
 function buildMenu() {
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: 'Настроить виджеты…', click: openEditor },
@@ -169,7 +175,7 @@ function buildMenu() {
 // ================= медиа (Windows Media Session) =================
 let mediaProc = null, lastMedia = { active: false }, lastThumb = null;
 function startMedia() {
-  mediaProc = spawn('powershell.exe', ['-NoProfile', '-NoLogo', '-ExecutionPolicy', 'Bypass', '-File', path.join(__dirname, 'helpers', 'media.ps1')], { windowsHide: true });
+  mediaProc = spawn('powershell.exe', ['-NoProfile', '-NoLogo', '-ExecutionPolicy', 'Bypass', '-File', path.join(HELPERS, 'media.ps1')], { windowsHide: true });
   lineReader(mediaProc, (m) => {
     if ('thumb' in m) lastThumb = m.thumb;
     lastMedia = m;
@@ -201,7 +207,7 @@ let btCache = null, btBusy = false;
 try { btCache = JSON.parse(fs.readFileSync(btFile, 'utf8')); } catch {}
 function pollBt() {
   if (btBusy) return; btBusy = true;
-  execFile('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(__dirname, 'helpers', 'bt-battery.ps1')],
+  execFile('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(HELPERS, 'bt-battery.ps1')],
     { windowsHide: true, timeout: 90000, encoding: 'utf8' }, (_err, out) => {
       btBusy = false;
       try {
@@ -233,7 +239,7 @@ ipcMain.handle('sys:get', () => lastSys);
 // ================= сеть: скорость, Wi-Fi, пинг =================
 let netProc = null, lastNet = { down: 0, up: 0, ssid: '', ping: null, history: [] };
 function startNet() {
-  netProc = spawn('powershell.exe', ['-NoProfile', '-NoLogo', '-ExecutionPolicy', 'Bypass', '-File', path.join(__dirname, 'helpers', 'net.ps1')], { windowsHide: true });
+  netProc = spawn('powershell.exe', ['-NoProfile', '-NoLogo', '-ExecutionPolicy', 'Bypass', '-File', path.join(HELPERS, 'net.ps1')], { windowsHide: true });
   let prev = null;
   lineReader(netProc, (m) => {
     if (prev && m.t > prev.t) {
@@ -313,7 +319,7 @@ ipcMain.handle('launcher:pick', async (e, kind) => {
 function iconsFor(paths) {
   return new Promise((resolve) => {
     const out = paths.map(() => null);
-    execFile('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(__dirname, 'helpers', 'icons.ps1'), '64', ...paths],
+    execFile('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(HELPERS, 'icons.ps1'), '64', ...paths],
       { windowsHide: true, timeout: 20000, maxBuffer: 16 * 1024 * 1024 }, async (_err, stdout) => {
         for (const line of String(stdout || '').split(/\r?\n/)) {
           try { const o = JSON.parse(line); if (o.data) out[o.i] = o.data; } catch {}
@@ -348,7 +354,7 @@ ipcMain.handle('fetch:json', async (_e, url) => {
 
 // ================= старт =================
 app.whenReady().then(() => {
-  app.setAppUserModelId('Desktop Widgets');
+  app.setAppUserModelId('com.desktopwidgets.app'); // = appId установщика, как у ярлыка
   // визуализатор: звук системы (loopback) без диалога выбора экрана
   session.defaultSession.setDisplayMediaRequestHandler((_req, cb) => {
     desktopCapturer.getSources({ types: ['screen'] }).then((s) => cb({ video: s[0], audio: 'loopback' })).catch(() => cb({}));
@@ -365,8 +371,10 @@ app.whenReady().then(() => {
   pollPing(); setInterval(pollPing, 5000);
   screen.on('display-metrics-changed', fitDeskToScreen);
   screen.on('display-added', fitDeskToScreen); screen.on('display-removed', fitDeskToScreen);
-  if (process.env.WIDGETS_EDITOR_SNAPSHOT || process.argv.includes('--editor')) openEditor();
+  // запуск по ярлыку открывает окно настройки; автозапуск с Windows — только виджеты
+  if (process.env.WIDGETS_EDITOR_SNAPSHOT || !process.argv.includes(AUTOSTART)) openEditor();
 });
+// повторный запуск (ярлык, когда виджеты уже работают) — просто показать окно настройки
 app.on('second-instance', openEditor);
 app.on('before-quit', () => { app.isQuitting = true; mediaProc?.kill(); netProc?.kill(); });
 app.on('will-quit', () => globalShortcut.unregisterAll());

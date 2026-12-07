@@ -1,0 +1,373 @@
+// Desktop Widgets — главный процесс Electron
+const {
+  app, BrowserWindow, Tray, Menu, ipcMain, dialog, nativeImage, globalShortcut,
+  screen, shell, session, desktopCapturer, net,
+} = require('electron');
+const path = require('path');
+const fs = require('fs');
+const os = require('os');
+const sock = require('net');
+const { spawn, execFile } = require('child_process');
+const { pathToFileURL } = require('url');
+const desktop = require('./desktop');
+
+if (!app.requestSingleInstanceLock()) { app.quit(); process.exit(0); }
+
+const PRELOAD = path.join(__dirname, 'preload.js');
+let desk = null, editor = null, tray = null;
+const all = () => BrowserWindow.getAllWindows().filter((w) => !w.isDestroyed());
+const broadcast = (ch, data, except) => all().forEach((w) => { if (w.webContents !== except) w.webContents.send(ch, data); });
+
+// ================= конфиг =================
+// Хранится целиком в одном JSON. Структуру (тема + список виджетов) создаёт рендерер.
+const configFile = path.join(app.getPath('userData'), 'config.json');
+let config = null;
+try { config = JSON.parse(fs.readFileSync(configFile, 'utf8')); } catch {}
+let saveTimer = null;
+const saveConfig = () => {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => fs.writeFile(configFile, JSON.stringify(config, null, 2), () => {}), 300);
+};
+ipcMain.handle('config:get', () => config);
+ipcMain.on('config:set', (e, cfg) => { config = cfg; saveConfig(); broadcast('config', cfg, e.sender); });
+
+// ================= окно на рабочем столе =================
+function createDesk() {
+  const wa = screen.getPrimaryDisplay().workArea;
+  desk = new BrowserWindow({
+    x: wa.x, y: wa.y, width: wa.width, height: wa.height,
+    frame: false, transparent: true, resizable: false, movable: false, minimizable: false, maximizable: false,
+    fullscreenable: false, skipTaskbar: true, hasShadow: false, show: false, backgroundColor: '#00000000',
+    title: 'Desktop Widgets', webPreferences: { preload: PRELOAD, contextIsolation: true, sandbox: false },
+  });
+  desktop.setRegion(desk, []); // до первой отрисовки окно «пустое» и не мешает кликам
+  desk.loadFile(path.join(__dirname, 'renderer', 'desktop.html'));
+  desk.once('ready-to-show', () => { desk.showInactive(); attachDesk(); });
+  // клик по виджету поднимает окно над программами — сразу возвращаем его вниз
+  desk.on('focus', () => { if (deskLive) try { desktop.sink(desk); } catch {} });
+  desk.webContents.on('console-message', (e) => { if (e.level === 'error') console.error('[desk]', e.message); });
+  desk.on('closed', () => { desk = null; if (!app.isQuitting) setTimeout(createDesk, 2000); });
+  debugSnapshot(desk, 'WIDGETS_SNAPSHOT');
+}
+// Живое стекло: окно не встраивается в рабочий стол, а «принадлежит» ему и скрыто от захвата экрана,
+// чтобы стекло могло снимать анимированные обои под собой. Авто — когда запущен Wallpaper Engine.
+let deskLive = false;
+function wantLive() {
+  const mode = config?.theme?.liveGlass || 'auto';
+  if (wallSource === null) wallSource = wallpaper.info().source;
+  if (mode === 'off') return false;
+  // «Авто»: живое стекло, если на рабочем столе есть окно Wallpaper Engine — даже если его настройки прочитать не вышло
+  if (weRunning === null) weRunning = desktop.hasWindowClass('WPEDesktopDX11Window');
+  return mode === 'on' || wallSource === 'wallpaper-engine' || weRunning;
+}
+function attachDesk() {
+  if (!desk) return;
+  const was = deskLive;
+  deskLive = wantLive();
+  try {
+    if (deskLive) deskLive = desktop.own(desk);           // не вышло — откатываемся к встраиванию
+    if (!deskLive) { desktop.disown(desk); desktop.attach(desk); }
+  } catch (e) { console.error('attach:', e); }
+  if (was !== deskLive) sendWallpaper();
+}
+// после перезапуска Проводника рабочий стол новый — встраиваемся заново; живое окно держим внизу
+setInterval(() => {
+  if (!desk || !desk.isVisible()) return;
+  try {
+    if (deskLive !== wantLive()) attachDesk();
+    else if (deskLive ? !desktop.isOwned(desk) : !desktop.isAttached(desk)) attachDesk();
+    else if (deskLive && !desktop.isSunk(desk)) desktop.sink(desk);
+  } catch {}
+}, 1000);
+function fitDeskToScreen() {
+  if (!desk) return;
+  const wa = screen.getPrimaryDisplay().workArea;
+  if (!deskLive) desktop.detach(desk);
+  desk.setBounds(wa);
+  attachDesk();
+  sendWallpaper();
+}
+
+// Форма окна = прямоугольники виджетов: клики мимо виджетов уходят на рабочий стол.
+ipcMain.on('region:set', (e, rects) => {
+  if (!desk || e.sender !== desk.webContents) return;
+  const k = screen.getPrimaryDisplay().scaleFactor * desk.webContents.getZoomFactor();
+  try {
+    desktop.setRegion(desk, rects.map((r) => ({
+      x: Math.round(r.x * k), y: Math.round(r.y * k), w: Math.round(r.w * k), h: Math.round(r.h * k), r: Math.round(r.r * k),
+    })));
+  } catch (err) { console.error('region:', err); }
+});
+
+function toggleDesk() {
+  if (!desk) return;
+  if (desk.isVisible()) desk.hide(); else { desk.showInactive(); attachDesk(); }
+}
+
+// ================= редактор =================
+function openEditor() {
+  if (editor) { editor.show(); editor.focus(); return; }
+  editor = new BrowserWindow({
+    width: 1400, height: 880, minWidth: 1100, minHeight: 680, title: 'Настройка виджетов',
+    backgroundColor: '#14121b', autoHideMenuBar: true, icon: trayIcon(), show: false,
+    webPreferences: { preload: PRELOAD, contextIsolation: true, sandbox: false },
+  });
+  editor.loadFile(path.join(__dirname, 'renderer', 'editor.html'));
+  editor.once('ready-to-show', () => editor.show());
+  editor.webContents.on('console-message', (e) => { if (e.level === 'error') console.error('[editor]', e.message); });
+  editor.on('closed', () => { editor = null; });
+  debugSnapshot(editor, 'WIDGETS_EDITOR_SNAPSHOT');
+}
+ipcMain.on('editor:open', openEditor);
+
+// отладка: WIDGETS_SNAPSHOT / WIDGETS_EDITOR_SNAPSHOT = путь.png, WIDGETS_EVAL / WIDGETS_EDITOR_EVAL = JS до снимка
+function debugSnapshot(win, envName) {
+  const out = process.env[envName];
+  if (!out) return;
+  setTimeout(async () => {
+    const js = process.env[envName.replace('SNAPSHOT', 'EVAL')];
+    if (js) await win.webContents.executeJavaScript(js).catch((e) => console.error(e));
+    await new Promise((r) => setTimeout(r, 1200));
+    fs.writeFileSync(out, (await win.webContents.capturePage()).toPNG());
+    console.log('snapshot saved', envName);
+  }, Number(process.env.WIDGETS_SNAPSHOT_DELAY || 8000));
+}
+
+// ================= трей =================
+function trayIcon() {
+  const s = 32, buf = Buffer.alloc(s * s * 4);
+  const boxes = [[3, 3, 14, 14], [17, 3, 28, 14], [3, 17, 14, 28], [17, 17, 28, 28]];
+  for (let y = 0; y < s; y++) for (let x = 0; x < s; x++) {
+    const i = (y * s + x) * 4;
+    const hit = boxes.findIndex(([x0, y0, x1, y1]) => {
+      if (x < x0 || x > x1 || y < y0 || y > y1) return false;
+      const cx = Math.min(Math.max(x, x0 + 3), x1 - 3), cy = Math.min(Math.max(y, y0 + 3), y1 - 3);
+      return (x - cx) ** 2 + (y - cy) ** 2 <= 9.5;
+    });
+    if (hit >= 0) {
+      const red = hit === 0;
+      buf[i] = red ? 58 : 245; buf[i + 1] = red ? 73 : 240; buf[i + 2] = red ? 229 : 240; buf[i + 3] = 255;
+    }
+  }
+  return nativeImage.createFromBitmap(buf, { width: s, height: s });
+}
+const loginArgs = () => (app.isPackaged ? {} : { path: process.execPath, args: [path.resolve(__dirname)] });
+function buildMenu() {
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: 'Настроить виджеты…', click: openEditor },
+    { label: 'Показать / скрыть  (Ctrl+Alt+W)', click: toggleDesk },
+    { type: 'separator' },
+    {
+      label: 'Запускать вместе с Windows', type: 'checkbox', checked: app.getLoginItemSettings(loginArgs()).openAtLogin,
+      click: (i) => app.setLoginItemSettings({ openAtLogin: i.checked, ...loginArgs() }),
+    },
+    { label: 'Перезагрузить виджеты', click: () => desk?.reload() },
+    { label: 'Выход', click: () => app.quit() },
+  ]));
+}
+
+// ================= медиа (Windows Media Session) =================
+let mediaProc = null, lastMedia = { active: false }, lastThumb = null;
+function startMedia() {
+  mediaProc = spawn('powershell.exe', ['-NoProfile', '-NoLogo', '-ExecutionPolicy', 'Bypass', '-File', path.join(__dirname, 'helpers', 'media.ps1')], { windowsHide: true });
+  lineReader(mediaProc, (m) => {
+    if ('thumb' in m) lastThumb = m.thumb;
+    lastMedia = m;
+    broadcast('media', m);
+  });
+  mediaProc.on('exit', () => { mediaProc = null; if (!app.isQuitting) setTimeout(startMedia, 3000); });
+}
+ipcMain.handle('media:get', () => ({ ...lastMedia, thumb: lastThumb }));
+ipcMain.on('media:cmd', (_e, cmd) => { if (mediaProc && ['toggle', 'next', 'prev'].includes(cmd)) mediaProc.stdin.write(cmd + '\n'); });
+
+function lineReader(proc, onJson) {
+  let acc = '';
+  proc.stdout.setEncoding('utf8');
+  proc.stdout.on('data', (d) => {
+    acc += d;
+    let n;
+    while ((n = acc.indexOf('\n')) >= 0) {
+      const line = acc.slice(0, n).trim(); acc = acc.slice(n + 1);
+      if (line.startsWith('{')) { try { onJson(JSON.parse(line)); } catch {} }
+    }
+  });
+  proc.stderr.on('data', () => {});
+}
+
+// ================= батареи Bluetooth (кэш, опрос раз в 3 мин) =================
+// прошлый результат храним на диске: опрос идёт ~20 с, а показать хочется сразу
+const btFile = path.join(app.getPath('userData'), 'bt-cache.json');
+let btCache = null, btBusy = false;
+try { btCache = JSON.parse(fs.readFileSync(btFile, 'utf8')); } catch {}
+function pollBt() {
+  if (btBusy) return; btBusy = true;
+  execFile('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(__dirname, 'helpers', 'bt-battery.ps1')],
+    { windowsHide: true, timeout: 90000, encoding: 'utf8' }, (_err, out) => {
+      btBusy = false;
+      try {
+        const r = JSON.parse((out || '').trim() || '[]'); btCache = Array.isArray(r) ? r : [r];
+        fs.writeFile(btFile, JSON.stringify(btCache), () => {});
+      } catch { btCache = btCache || []; }
+      broadcast('bt', btCache);
+    });
+}
+ipcMain.handle('bt:get', () => btCache);
+
+// ================= нагрузка системы (раз в 2 с всем окнам) =================
+let prevCpu = os.cpus(), lastSys = null;
+function pollSys() {
+  const cur = os.cpus();
+  let idle = 0, total = 0;
+  cur.forEach((c, i) => {
+    const p = prevCpu[i]?.times || c.times, t = (k) => c.times[k] - p[k];
+    idle += t('idle'); total += t('user') + t('nice') + t('sys') + t('idle') + t('irq');
+  });
+  prevCpu = cur;
+  let disk = null;
+  try { const s = fs.statfsSync((process.env.SystemDrive || 'C:') + '\\'); disk = { total: s.blocks * s.bsize, free: s.bavail * s.bsize }; } catch {}
+  lastSys = { cpu: total ? Math.round(100 * (1 - idle / total)) : 0, mem: { total: os.totalmem(), free: os.freemem() }, disk, uptime: os.uptime() };
+  broadcast('sys', lastSys);
+}
+ipcMain.handle('sys:get', () => lastSys);
+
+// ================= сеть: скорость, Wi-Fi, пинг =================
+let netProc = null, lastNet = { down: 0, up: 0, ssid: '', ping: null, history: [] };
+function startNet() {
+  netProc = spawn('powershell.exe', ['-NoProfile', '-NoLogo', '-ExecutionPolicy', 'Bypass', '-File', path.join(__dirname, 'helpers', 'net.ps1')], { windowsHide: true });
+  let prev = null;
+  lineReader(netProc, (m) => {
+    if (prev && m.t > prev.t) {
+      const dt = (m.t - prev.t) / 1000;
+      lastNet.down = Math.max(0, (m.rx - prev.rx) / dt);
+      lastNet.up = Math.max(0, (m.tx - prev.tx) / dt);
+      lastNet.history = [...lastNet.history, { d: lastNet.down, u: lastNet.up }].slice(-60);
+    }
+    if ('ssid' in m) lastNet.ssid = m.ssid;
+    prev = m;
+    broadcast('net', lastNet);
+  });
+  netProc.on('exit', () => { netProc = null; if (!app.isQuitting) setTimeout(startNet, 3000); });
+}
+function pollPing() {
+  const t0 = process.hrtime.bigint();
+  const s = sock.connect({ host: '1.1.1.1', port: 443, timeout: 3000 });
+  const done = (ok) => { s.destroy(); lastNet.ping = ok ? Number(process.hrtime.bigint() - t0) / 1e6 : null; };
+  s.once('connect', () => done(true)); s.once('timeout', () => done(false)); s.once('error', () => done(false));
+}
+ipcMain.handle('net:get', () => lastNet);
+
+// ================= обои (для эффекта стекла): Windows или Wallpaper Engine =================
+const wallpaper = require('./wallpaper');
+let wallSource = null, weRunning = null; // кэш: проверяется раз в 5 с
+// live: окно скрыто от захвата → рабочий стол может снимать экран под стеклом (редактор — нет)
+const wallpaperInfo = (forDesk = true) => ({ ...wallpaper.info(), live: forDesk && deskLive });
+ipcMain.handle('wallpaper:get', (e) => wallpaperInfo(!!desk && e.sender === desk.webContents));
+ipcMain.handle('wallpaper:palette', () => wallpaper.palette());
+// источник для захвата: основной экран
+// стекло снимает весь экран (запасной путь) → окно виджетов надо прятать от захвата, иначе оно увидит само себя
+ipcMain.on('desk:exclude-capture', (e, on) => {
+  if (!desk || e.sender !== desk.webContents) return;
+  try { desktop.setCaptureExcluded(desk, !!on && deskLive); } catch (err) { console.error('exclude:', err); }
+});
+// window — само окно рабочего стола (обои + значки, без программ поверх); screen — запасной: весь экран
+ipcMain.handle('wallpaper:capture-source', async () => {
+  const id = String(screen.getPrimaryDisplay().id);
+  const list = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 0, height: 0 } });
+  let host = 0; try { host = desktop.findDesktopHost(); } catch {}
+  return { window: host ? `window:${host}:0` : null, screen: (list.find((s) => s.display_id === id) || list[0])?.id || null };
+});
+function sendWallpaper() {
+  if (desk) desk.webContents.send('wallpaper', wallpaperInfo(true));
+  if (editor) editor.webContents.send('wallpaper', wallpaperInfo(false));
+}
+let wallPrint = '';
+setInterval(() => {
+  try { weRunning = desktop.hasWindowClass('WPEDesktopDX11Window'); } catch {}
+  const fp = wallpaper.fingerprint();
+  if (wallPrint && fp !== wallPrint) { wallSource = wallpaper.info().source; sendWallpaper(); }
+  wallPrint = fp;
+}, 5000);
+
+// ================= разное =================
+ipcMain.handle('photos:pick', async (e) => {
+  const r = await dialog.showOpenDialog(BrowserWindow.fromWebContents(e.sender), {
+    title: 'Выберите фотографии', properties: ['openFile', 'multiSelections'],
+    filters: [{ name: 'Изображения', extensions: ['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'avif'] }],
+  });
+  return r.canceled ? null : r.filePaths.map((p) => pathToFileURL(p).href);
+});
+
+// Быстрый запуск: выбрать программу/файл/папку → имя + иконка
+ipcMain.handle('launcher:pick', async (e, kind) => {
+  const r = await dialog.showOpenDialog(BrowserWindow.fromWebContents(e.sender), {
+    title: kind === 'folder' ? 'Выберите папку' : 'Выберите программу или файл',
+    properties: [kind === 'folder' ? 'openDirectory' : 'openFile'],
+    filters: kind === 'folder' ? [] : [{ name: 'Программы и ярлыки', extensions: ['exe', 'lnk', 'url', 'bat', 'cmd'] }, { name: 'Все файлы', extensions: ['*'] }],
+  });
+  if (r.canceled) return null;
+  const p = r.filePaths[0];
+  return { name: path.basename(p).replace(/\.(exe|lnk|url|bat|cmd)$/i, ''), target: p, icon: (await iconsFor([p]))[0] };
+});
+// Иконки ярлыков такими, как их рисует Проводник (helpers/icons.ps1): у .lnk Electron отдаёт общую заглушку,
+// а у ярлыков приложений из Store вообще нет пути к .exe. Запасной путь — app.getFileIcon.
+function iconsFor(paths) {
+  return new Promise((resolve) => {
+    const out = paths.map(() => null);
+    execFile('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(__dirname, 'helpers', 'icons.ps1'), '64', ...paths],
+      { windowsHide: true, timeout: 20000, maxBuffer: 16 * 1024 * 1024 }, async (_err, stdout) => {
+        for (const line of String(stdout || '').split(/\r?\n/)) {
+          try { const o = JSON.parse(line); if (o.data) out[o.i] = o.data; } catch {}
+        }
+        for (let i = 0; i < paths.length; i++) {
+          if (!out[i]) try { out[i] = (await app.getFileIcon(paths[i], { size: 'large' })).toDataURL(); } catch {}
+        }
+        resolve(out);
+      });
+  });
+}
+ipcMain.handle('launcher:icons', (_e, targets) => {
+  if (!Array.isArray(targets)) return [];
+  const ok = targets.map((t) => typeof t === 'string' && t && !/^https?:/i.test(t) && fs.existsSync(t));
+  const list = targets.filter((_, i) => ok[i]);
+  return iconsFor(list).then((icons) => { let k = 0; return ok.map((v) => (v ? icons[k++] : null)); });
+});
+ipcMain.on('launcher:open', (_e, target) => {
+  if (typeof target !== 'string' || !target) return;
+  if (/^https?:\/\//i.test(target)) shell.openExternal(target);
+  else shell.openPath(target);
+});
+
+// JSON из интернета для виджетов, которым мешает CORS (только разрешённые адреса)
+const FETCH_ALLOW = ['www.cbr-xml-daily.ru'];
+ipcMain.handle('fetch:json', async (_e, url) => {
+  const u = new URL(url);
+  if (u.protocol !== 'https:' || !FETCH_ALLOW.includes(u.host)) throw new Error('host not allowed');
+  const r = await net.fetch(url);
+  return r.json();
+});
+
+// ================= старт =================
+app.whenReady().then(() => {
+  app.setAppUserModelId('Desktop Widgets');
+  // визуализатор: звук системы (loopback) без диалога выбора экрана
+  session.defaultSession.setDisplayMediaRequestHandler((_req, cb) => {
+    desktopCapturer.getSources({ types: ['screen'] }).then((s) => cb({ video: s[0], audio: 'loopback' })).catch(() => cb({}));
+  });
+  createDesk();
+  tray = new Tray(trayIcon());
+  tray.setToolTip('Desktop Widgets');
+  tray.on('click', openEditor);
+  buildMenu();
+  globalShortcut.register('Control+Alt+W', toggleDesk);
+  startMedia(); startNet();
+  pollSys(); setInterval(pollSys, 2000);
+  pollBt(); setInterval(pollBt, 3 * 60 * 1000);
+  pollPing(); setInterval(pollPing, 5000);
+  screen.on('display-metrics-changed', fitDeskToScreen);
+  screen.on('display-added', fitDeskToScreen); screen.on('display-removed', fitDeskToScreen);
+  if (process.env.WIDGETS_EDITOR_SNAPSHOT || process.argv.includes('--editor')) openEditor();
+});
+app.on('second-instance', openEditor);
+app.on('before-quit', () => { app.isQuitting = true; mediaProc?.kill(); netProc?.kill(); });
+app.on('will-quit', () => globalShortcut.unregisterAll());
+app.on('window-all-closed', (e) => e.preventDefault());

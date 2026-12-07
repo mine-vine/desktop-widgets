@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy"
+    content="default-src 'self'; img-src 'self' file: data:; media-src 'self' file:; connect-src https://api.open-meteo.com https://geocoding-api.open-meteo.com; style-src 'self' 'unsafe-inline'" />
+  <title>Desktop Widgets</title>
+  <link rel="stylesheet" href="shared/widgets.css" />
+  <style>
+    html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; }
+    #root { position: absolute; inset: 0; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+  <script src="shared/core.js"></script>
+  <script src="shared/widgets-core.js"></script>
+  <script src="shared/widgets-extra.js"></script>
+  <script src="desktop.js"></script>
+</body>
+</html>

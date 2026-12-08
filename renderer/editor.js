@@ -50,11 +50,16 @@
   const patchTheme = (patch, opts) => commit({ ...cfg, theme: { ...cfg.theme, preset: 'custom', ...patch } }, opts);
 
   let toastT = 0;
-  function toast(msg) { const h = $('#hint'), old = 'Перетаскивайте виджеты мышью · Delete — удалить · Ctrl+Z — отменить'; h.textContent = msg; h.style.color = '#ffb4a8'; clearTimeout(toastT); toastT = setTimeout(() => { h.textContent = old; h.style.color = ''; }, 3500); }
+  function toast(msg) {
+    const t = $('#toast'); t.textContent = msg; t.classList.add('show');
+    clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 3200);
+  }
+  const plural = (n, one, few, many) => (n % 10 === 1 && n % 100 !== 11 ? one : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? few : many);
   function status() {
     const g = grid();
     const out = cfg.widgets.filter((w) => w.x + w.w > g.cols || w.y + w.h > g.rows).length;
-    $('#status').innerHTML = `<span>${cfg.widgets.length} виджетов · сетка ${g.cols}×${g.rows} · экран ${scr().w}×${scr().h}${out ? ` · <b style="color:#ff7a6e">${out} не помещается</b>` : ''}</span><span>Изменения сразу появляются на рабочем столе</span>`;
+    const n = cfg.widgets.length;
+    $('#status').innerHTML = `<span><b>${n}</b> ${plural(n, 'виджет', 'виджета', 'виджетов')}</span><span>Сетка <b>${g.cols}×${g.rows}</b></span><span>${scr().w}×${scr().h}</span>${out ? `<span class="warn">${out} не помещается</span>` : ''}`;
   }
 
   // ---------- геометрия ----------
@@ -95,7 +100,7 @@
     let cells = '';
     for (let y = 0; y < g.rows; y++) for (let x = 0; x < g.cols; x++) cells += `<div class="cell" style="left:${W.at(x)}px;top:${W.at(y)}px;width:${W.UNIT}px;height:${W.UNIT}px"></div>`;
     overlay.innerHTML = `<div class="zoomer" style="position:absolute;inset:0;zoom:${s}"><div class="grid-bg">${cells}</div>` +
-      cfg.widgets.filter((w) => W.types[w.type]).map((w) => `<div class="ov ${w.id === sel ? 'sel' : ''}" data-id="${w.id}"
+      cfg.widgets.filter((w) => W.types[w.type]).map((w) => `<div class="ov ${w.id === sel ? 'sel' : ''} ${w.y === 0 ? 'top' : ''}" data-id="${w.id}"
         style="left:${W.at(w.x)}px;top:${W.at(w.y)}px;width:${W.span(w.w)}px;height:${W.span(w.h)}px;--r:${cfg.theme.radius}px">
         <span class="tag">${esc(W.types[w.type].name)}</span></div>`).join('') + '</div>';
   }
@@ -133,10 +138,32 @@
   });
 
   // ---------- галерея ----------
-  $('#gallery').innerHTML = W.order.map((t) => {
-    const d = W.types[t];
-    return `<button class="g-item" data-type="${t}"><span class="gi">${d.icon}</span><b>${esc(d.name)}</b><span>${esc(d.desc || '')}</span></button>`;
-  }).join('');
+  const GROUPS = [
+    ['Время', ['clock', 'worldclock', 'calendar', 'countdown', 'pomodoro']],
+    ['Продуктивность', ['reminders', 'note', 'launcher']],
+    ['Медиа', ['media', 'visualizer', 'photos']],
+    ['Информация', ['weather', 'currency']],
+    ['Система', ['system', 'network', 'batteries']],
+  ];
+  const listed = new Set(GROUPS.flatMap(([, t]) => t));
+  const rest = W.order.filter((t) => !listed.has(t));
+  if (rest.length) GROUPS.push(['Другое', rest]);
+  function renderGallery() {
+    const q = $('#search').value.trim().toLowerCase();
+    const hit = (t) => !q || (W.types[t].name + ' ' + (W.types[t].desc || '')).toLowerCase().includes(q);
+    const html = GROUPS.map(([g, list]) => {
+      const items = list.filter((t) => W.types[t] && hit(t));
+      if (!items.length) return '';
+      return `<div class="g-group">${g}</div>` + items.map((t) => {
+        const d = W.types[t];
+        return `<button class="g-item" data-type="${t}" title="Добавить на рабочий стол">${EI.tile(t)}<span class="gt"><b>${esc(d.name)}</b><small>${esc(d.desc || '')}</small></span><span class="add">${EI.icon('plus')}</span></button>`;
+      }).join('');
+    }).join('');
+    $('#gallery').innerHTML = html || '<div class="g-empty">Ничего не нашлось</div>';
+  }
+  $('#search-ic').innerHTML = EI.icon('search');
+  $('#search').addEventListener('input', renderGallery);
+  renderGallery();
   $('#gallery').addEventListener('click', (e) => {
     const b = e.target.closest('.g-item'); if (!b) return;
     const def = W.types[b.dataset.type];
@@ -172,7 +199,10 @@
   function rangeField(label, value, { min, max, step, fmt = (v) => v, inherit = false }, onChange, onReset) {
     const el = h(`<div class="field"><div class="lbl"><span>${esc(label)}</span><span class="row"><span class="val"></span>${onReset ? '<button class="x-btn" title="Как в теме">×</button>' : ''}</span></div><input type="range" min="${min}" max="${max}" step="${step}"></div>`);
     const inp = $('input', el), val = $('.val', el);
-    const show = (v, inh) => { inp.value = v; val.innerHTML = inh ? `<span class="inherit">как в теме</span>` : fmt(+v); };
+    const show = (v, inh) => {
+      inp.value = v; val.innerHTML = inh ? `<span class="inherit">как в теме</span>` : fmt(+v);
+      inp.style.setProperty('--p', ((v - min) / (max - min)) * 100 + '%');
+    };
     show(value, inherit);
     inp.addEventListener('input', () => { show(inp.value, false); onChange(+inp.value); });
     if (onReset) $('.x-btn', el).onclick = () => { onReset(); };
@@ -283,16 +313,16 @@
   function renderInspector() {
     const box = $('#inspector'), w = byId(sel);
     if (!w) {
-      box.innerHTML = '<div class="insp-empty"><span class="big">👆</span>Выберите виджет на превью,<br>чтобы настроить его,<br>или добавьте новый слева.</div>';
+      box.innerHTML = `<div class="insp-empty"><span class="halo">${EI.icon('pointer')}</span><b>Ничего не выбрано</b><p>Нажмите на виджет в превью, чтобы настроить его, или добавьте новый из списка слева.</p></div>`;
       return;
     }
     const def = W.types[w.type], t = cfg.theme, st = w.style || {}, base = { ...(def.styleFor?.(w.options) || {}) };
-    box.innerHTML = `<div class="insp-head"><span class="gi">${def.icon}</span><div><b>${esc(def.name)}</b><span>${esc(def.desc || '')}</span></div></div>
+    box.innerHTML = `<div class="insp-head">${EI.tile(w.type, 44)}<div><b>${esc(def.name)}</b><span>${esc(def.desc || '')}</span></div></div>
       <div class="sec"><div class="sec-t">Размер</div><div class="chips">${def.sizes.map(([a, b]) => `<button class="chip ${a === w.w && b === w.h ? 'on' : ''}" data-s="${a}x${b}">
         <span class="mini" style="grid-template-columns:repeat(${a},5px)">${'<i></i>'.repeat(a * b)}</span>${a}×${b}</button>`).join('')}</div></div>
       <div class="sec opts"><div class="sec-t">Настройки</div></div>
       <div class="sec sty"><div class="sec-t">Свой стиль<button class="x-btn reset-style">сбросить</button></div></div>
-      <div class="actions"><button class="btn dup">Дублировать</button><button class="btn danger del">Удалить</button></div>`;
+      <div class="actions"><button class="btn dup">${EI.icon('copy')}Дублировать</button><button class="btn danger del">${EI.icon('trash')}Удалить</button></div>`;
 
     $('.chips', box).onclick = (e) => {
       const b = e.target.closest('.chip'); if (!b) return;
@@ -338,7 +368,7 @@
       const [r, g, b] = W.hexToRgb(p.card), bg = `rgba(${r},${g},${b},${Math.max(p.opacity, 0.15)})`;
       return `<button class="preset ${t.preset === id ? 'on' : ''}" data-id="${id}"><div class="pv"><i style="background:${bg};color:${p.text};border-radius:${Math.min(p.radius, 12)}px;${p.glass === 'liquid' ? 'box-shadow:inset 1px 1px 0 rgba(255,255,255,.7),inset 0 0 8px rgba(255,255,255,.3);backdrop-filter:blur(4px)' : ''}">Аа</i><i style="background:${p.accent};border-radius:${Math.min(p.radius, 12)}px"></i></div><span class="pn">${esc(p.name)}</span></button>`;
     }).join('')}</div></div>
-    <div class="sec"><button class="btn" style="width:100%" id="from-wall">🎨 Подобрать цвета под обои</button></div>
+    <div class="sec"><button class="btn wide" id="from-wall">${EI.icon('sparkles')}Подобрать цвета под обои</button></div>
     <div class="sec custom"><div class="sec-t">Настроить</div></div>`;
     el.querySelector('.presets').onclick = (e) => {
       const b = e.target.closest('.preset'); if (!b) return;
@@ -352,10 +382,10 @@
     };
     const c = $('.custom', el);
     c.appendChild(segField('Эффект стекла', t.glass, [['none', 'Нет'], ['frosted', 'Матовое'], ['liquid', 'Liquid glass']], (v) => patchTheme({ glass: v }, { theme: true })));
-    if (t.glass !== 'none' && !wall.url) c.appendChild(h('<div class="inherit" style="margin:-6px 0 12px">Не нашёл файл обоев — стекло будет без размытия фона</div>'));
+    if (t.glass !== 'none' && !wall.url) c.appendChild(h('<div class="note">Не нашёл файл обоев — стекло будет без размытия фона</div>'));
     if (t.glass !== 'none') c.appendChild(rangeField('Размытие', t.blur, { min: 0, max: 60, step: 1, fmt: (v) => v + ' px' }, (v) => patchTheme({ blur: v })));
     c.appendChild(segField('Живое стекло', t.liveGlass || 'auto', [['auto', 'Авто'], ['on', 'Всегда'], ['off', 'Выкл']], (v) => patchTheme({ liveGlass: v }, { theme: true })));
-    c.appendChild(h('<div class="inherit" style="margin:-6px 0 12px">Под стеклом видна анимация обоев (Wallpaper Engine и любые другие) — только сам рабочий стол, без окон программ. «Авто» — когда запущен Wallpaper Engine.</div>'));
+    c.appendChild(h('<div class="note">Под стеклом видна анимация обоев (Wallpaper Engine и любые другие) — только сам рабочий стол, без окон программ. «Авто» — когда запущен Wallpaper Engine.</div>'));
     c.appendChild(colorField('Акцентный цвет', t.accent, t.accent, (v) => patchTheme({ accent: v })));
     c.appendChild(colorField('Фон карточек', t.card, t.card, (v) => patchTheme({ card: v })));
     c.appendChild(rangeField('Непрозрачность фона', t.opacity, { min: 0, max: 1, step: 0.01, fmt: (v) => Math.round(v * 100) + '%' }, (v) => patchTheme({ opacity: v })));
@@ -381,6 +411,8 @@
       patchWidget(w.id, { x, y });
     }
   });
+  $('#undo').innerHTML = EI.icon('undo');
+  $('#reset').innerHTML = EI.icon('reset') + 'Сбросить';
   $('#undo').onclick = doUndo;
   $('#reset').onclick = () => {
     if (!confirm('Вернуть набор виджетов и тему по умолчанию? Это можно отменить кнопкой «Отменить».')) return;

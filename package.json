@@ -1,6 +1,6 @@
 {
   "name": "desktop-widgets",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Desktop widgets for Windows",
   "main": "main.js",
   "scripts": {
@@ -33,7 +33,8 @@
       "wallpaper.js",
       "renderer/**/*",
       "helpers/**/*",
-      "package.json"
+      "package.json",
+      "build/icon.png"
     ],
     "asarUnpack": [
       "helpers/**/*",

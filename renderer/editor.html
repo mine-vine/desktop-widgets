@@ -4,26 +4,36 @@
   <meta charset="UTF-8" />
   <meta http-equiv="Content-Security-Policy"
     content="default-src 'self'; img-src 'self' file: data:; media-src 'self' file:; connect-src https://api.open-meteo.com https://geocoding-api.open-meteo.com; style-src 'self' 'unsafe-inline'" />
-  <title>Настройка виджетов</title>
+  <title>Desktop Widgets</title>
   <link rel="stylesheet" href="shared/widgets.css" />
   <link rel="stylesheet" href="editor.css" />
 </head>
 <body>
+  <header class="appbar">
+    <div class="brand">
+      <span class="logo"><i></i><i></i><i></i><i></i></span>
+      <b>Desktop Widgets</b>
+    </div>
+    <div class="appbar-right">
+      <span class="live" title="Изменения сразу появляются на рабочем столе"><i></i>На рабочем столе</span>
+      <span class="vsep"></span>
+      <button class="btn ghost icon" id="undo" title="Отменить (Ctrl+Z)"></button>
+      <button class="btn ghost" id="reset" title="Вернуть набор и тему по умолчанию"></button>
+    </div>
+  </header>
+
   <aside class="left">
-    <div class="brand"><span class="logo"><i></i><i></i><i></i><i></i></span>Виджеты</div>
-    <nav class="tabs"><button data-tab="add" class="on">Добавить</button><button data-tab="theme">Тема</button></nav>
-    <section class="tab" id="tab-add"><div class="gallery" id="gallery"></div></section>
+    <div class="side-head">
+      <nav class="tabs"><button data-tab="add" class="on">Виджеты</button><button data-tab="theme">Оформление</button></nav>
+    </div>
+    <section class="tab" id="tab-add">
+      <label class="search"><span id="search-ic"></span><input id="search" placeholder="Поиск виджетов" spellcheck="false" /></label>
+      <div class="gallery" id="gallery"></div>
+    </section>
     <section class="tab" id="tab-theme" hidden><div id="theme-panel"></div></section>
   </aside>
 
   <main class="center">
-    <header class="toolbar">
-      <div class="hint" id="hint">Перетаскивайте виджеты мышью · Delete — удалить · Ctrl+Z — отменить</div>
-      <div class="tb-right">
-        <button class="btn ghost" id="undo" title="Отменить (Ctrl+Z)">↶ Отменить</button>
-        <button class="btn ghost" id="reset" title="Вернуть набор по умолчанию">Сбросить всё</button>
-      </div>
-    </header>
     <div class="stage-wrap" id="stage-wrap">
       <div class="stage" id="stage">
         <div class="screen" id="screen">
@@ -32,7 +42,12 @@
         </div>
       </div>
     </div>
-    <footer class="statusbar" id="status"></footer>
+    <div class="dock">
+      <div class="hint" id="hint"><span>Перетаскивайте виджеты мышью</span><span><kbd>Del</kbd> удалить</span><span><kbd>Ctrl</kbd><kbd>Z</kbd> отменить</span></div>
+      <span class="vsep"></span>
+      <div class="stats" id="status"></div>
+    </div>
+    <div class="toast" id="toast"></div>
   </main>
 
   <aside class="right" id="inspector"></aside>
@@ -40,6 +55,7 @@
   <script src="shared/core.js"></script>
   <script src="shared/widgets-core.js"></script>
   <script src="shared/widgets-extra.js"></script>
+  <script src="editor-icons.js"></script>
   <script src="editor.js"></script>
 </body>
 </html>

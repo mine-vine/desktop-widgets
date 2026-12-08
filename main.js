@@ -114,8 +114,10 @@ function toggleDesk() {
 function openEditor() {
   if (editor) { editor.show(); editor.focus(); return; }
   editor = new BrowserWindow({
-    width: 1400, height: 880, minWidth: 1100, minHeight: 680, title: 'Настройка виджетов',
-    backgroundColor: '#14121b', autoHideMenuBar: true, icon: trayIcon(), show: false,
+    width: 1400, height: 880, minWidth: 1100, minHeight: 680, title: 'Desktop Widgets',
+    backgroundColor: '#09090b', autoHideMenuBar: true, icon: appIcon(), show: false,
+    // свой заголовок окна: системные кнопки рисуются поверх тёмной полосы
+    titleBarStyle: 'hidden', titleBarOverlay: { color: '#0d0d10', symbolColor: '#d4d4d8', height: 47 },
     webPreferences: { preload: PRELOAD, contextIsolation: true, sandbox: false },
   });
   editor.loadFile(path.join(__dirname, 'renderer', 'editor.html'));
@@ -140,6 +142,11 @@ function debugSnapshot(win, envName) {
 }
 
 // ================= трей =================
+// иконка окна: та же, что у установщика (build/icon.png), иначе — нарисованная для трея
+function appIcon() {
+  const img = nativeImage.createFromPath(path.join(__dirname, 'build', 'icon.png'));
+  return img.isEmpty() ? trayIcon() : img;
+}
 function trayIcon() {
   const s = 32, buf = Buffer.alloc(s * s * 4);
   const boxes = [[3, 3, 14, 14], [17, 3, 28, 14], [3, 17, 14, 28], [17, 17, 28, 28]];

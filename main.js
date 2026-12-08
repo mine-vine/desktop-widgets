@@ -12,7 +12,9 @@ const { pathToFileURL } = require('url');
 const desktop = require('./desktop');
 
 // папка настроек одна и та же у установленной версии и у запуска из исходников
-app.setPath('userData', path.join(app.getPath('appData'), 'desktop-widgets'));
+// (WIDGETS_DEMO_DIR — отдельная папка для съёмки картинок в README, см. docs/capture.md)
+const DEMO = process.env.WIDGETS_DEMO_DIR || '';
+app.setPath('userData', DEMO || path.join(app.getPath('appData'), 'desktop-widgets'));
 if (!app.requestSingleInstanceLock()) { app.quit(); process.exit(0); }
 
 const PRELOAD = path.join(__dirname, 'preload.js');
@@ -136,7 +138,17 @@ function debugSnapshot(win, envName) {
     const js = process.env[envName.replace('SNAPSHOT', 'EVAL')];
     if (js) await win.webContents.executeJavaScript(js).catch((e) => console.error(e));
     await new Promise((r) => setTimeout(r, 1200));
-    fs.writeFileSync(out, (await win.webContents.capturePage()).toPNG());
+    // WIDGETS_FRAMES = N: серия кадров (out-000.png, out-001.png…) раз в WIDGETS_FRAME_MS — для GIF в README
+    const frames = Number(process.env.WIDGETS_FRAMES || 1), every = Number(process.env.WIDGETS_FRAME_MS || 100);
+    for (let i = 0; i < frames; i++) {
+      const t = Date.now();
+      const file = frames > 1 ? out.replace(/.png$/i, '-' + String(i).padStart(3, '0') + '.png') : out;
+      let img = await win.webContents.capturePage();
+      // WIDGETS_FRAME_WIDTH: уменьшить кадр до сохранения — так серия снимается заметно быстрее
+      if (process.env.WIDGETS_FRAME_WIDTH) img = img.resize({ width: Number(process.env.WIDGETS_FRAME_WIDTH), quality: 'good' });
+      fs.writeFileSync(file, img.toPNG());
+      await new Promise((r) => setTimeout(r, Math.max(0, every - (Date.now() - t))));
+    }
     console.log('snapshot saved', envName);
   }, Number(process.env.WIDGETS_SNAPSHOT_DELAY || 8000));
 }
@@ -182,6 +194,7 @@ function buildMenu() {
 // ================= медиа (Windows Media Session) =================
 let mediaProc = null, lastMedia = { active: false }, lastThumb = null;
 function startMedia() {
+  if (DEMO) return demoMedia();
   mediaProc = spawn('powershell.exe', ['-NoProfile', '-NoLogo', '-ExecutionPolicy', 'Bypass', '-File', path.join(HELPERS, 'media.ps1')], { windowsHide: true });
   lineReader(mediaProc, (m) => {
     if ('thumb' in m) lastThumb = m.thumb;
@@ -189,6 +202,18 @@ function startMedia() {
     broadcast('media', m);
   });
   mediaProc.on('exit', () => { mediaProc = null; if (!app.isQuitting) setTimeout(startMedia, 3000); });
+}
+// демо-режим: выдуманный трек с обложкой из папки демо, позиция идёт сама
+function demoMedia() {
+  let cover = null;
+  try { cover = 'data:image/png;base64,' + fs.readFileSync(path.join(DEMO, 'cover.png')).toString('base64'); } catch {}
+  const t0 = Date.now() - 83000;
+  const tick = () => {
+    lastThumb = cover;
+    lastMedia = { active: true, title: 'Northern Lights', artist: 'Aurora Waves', album: 'Demo', app: 'Spotify.exe', status: 'Playing', pos: ((Date.now() - t0) / 1000) % 214, dur: 214, key: 'demo', thumb: cover };
+    broadcast('media', lastMedia);
+  };
+  tick(); setInterval(tick, 5000);
 }
 ipcMain.handle('media:get', () => ({ ...lastMedia, thumb: lastThumb }));
 ipcMain.on('media:cmd', (_e, cmd) => { if (mediaProc && ['toggle', 'next', 'prev'].includes(cmd)) mediaProc.stdin.write(cmd + '\n'); });
@@ -255,7 +280,7 @@ function startNet() {
       lastNet.up = Math.max(0, (m.tx - prev.tx) / dt);
       lastNet.history = [...lastNet.history, { d: lastNet.down, u: lastNet.up }].slice(-60);
     }
-    if ('ssid' in m) lastNet.ssid = m.ssid;
+    if ('ssid' in m) lastNet.ssid = DEMO && m.ssid ? 'Home' : m.ssid; // в демо-режиме не светим имя сети
     prev = m;
     broadcast('net', lastNet);
   });

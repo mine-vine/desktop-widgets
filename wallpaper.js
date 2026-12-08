@@ -108,6 +108,9 @@ function windowsInfo() {
 
 function info() {
   const d = screen.getPrimaryDisplay();
+  // демо-режим для картинок в README: свои обои вместо настоящих
+  const demo = process.env.WIDGETS_DEMO_WALLPAPER;
+  if (demo) return { source: 'windows', kind: 'image', fit: 'cover', url: pathToFileURL(demo).href, paletteFile: demo, display: d.bounds, workArea: d.workArea };
   const w = weInfo() || windowsInfo() || { source: 'none', kind: 'image', url: null };
   return { ...w, display: d.bounds, workArea: d.workArea };
 }

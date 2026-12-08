@@ -44,7 +44,7 @@ Frosted and liquid glass, one-click themes, and live Wallpaper Engine wallpapers
 ### Click a widget for details
 
 **Weather** opens an hourly forecast with sunrise, sunset, humidity, wind and a 7-day forecast with rain chances.
-**System** opens live CPU, memory and network charts. Close the panel with ✕, <kbd>Esc</kbd>, or by clicking anywhere else.
+**System** opens live CPU, memory and network charts. **Calendar** opens the month with the events of the day you clicked. Close the panel with ✕, <kbd>Esc</kbd>, or by clicking anywhere else.
 
 ### The album art colors your widgets
 
@@ -57,7 +57,8 @@ The **Events** widget shows what's coming up, with "in 25 min" countdowns and de
 - Add your own events in the widget settings: a birthday, a gym session, a deadline. They can repeat weekly, monthly or yearly.
 - Or connect **Google Calendar, Outlook, iCloud or Yandex Calendar** with their private iCal (ICS) link. Recurring meetings,
   time zones and cancellations are handled. Calendars refresh every 15 minutes, and the last copy is kept for when you're offline.
-- Days with events get a dot in the **Calendar** widget.
+- The **Calendar** widget shows the same events: colored dots on busy days, a "Coming up" list in the 4×2 size,
+  and a click opens the month with the day's events. Add an event right there: pick a day, type a title and an optional time.
 
 <details>
 <summary>Where do I find the ICS link?</summary>
@@ -95,7 +96,7 @@ Find a widget, click it, and it takes the next free spot. Drag widgets around th
 |---|---|---|
 | 🕒 | **Clock** | analog or digital, smooth or ticking second hand |
 | 🌍 | **World clock** | time in several cities, with day and night |
-| 📅 | **Calendar** | month view with dots on days that have events |
+| 📅 | **Calendar** | month view with colored dots for your events; 4×2 adds a "Coming up" list; click for the day's events and quick add |
 | 🗓️ | **Events** | upcoming events: your own plus Google / Outlook / iCloud / Yandex calendars, with notifications |
 | ⏳ | **Countdown** | days and hours left until an event |
 | 🍅 | **Pomodoro** | focus and break timer with a sound |

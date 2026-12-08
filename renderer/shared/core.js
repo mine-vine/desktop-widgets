@@ -254,7 +254,13 @@ W.Engine = class Engine {
     Object.assign(card.style, { left: to.x + 'px', top: to.y + 'px', width: to.w + 'px', height: to.h + 'px', animation: 'none' });
     this.layer.appendChild(card);
     let api = {};
-    try { api = def.details(card.querySelector('.content'), { id, card, w, h, options: c.options, close: () => this.closeDetails() }) || {}; } catch (e) { console.error(c.type, e); }
+    const eng = this;
+    const dctx = {
+      id, card, w, h, close: () => this.closeDetails(),
+      get options() { return eng.inst.get(id)?.cfg.options || c.options; },   // живые: панель может менять настройки виджета
+      save: (patch) => this.onOptions?.(id, patch),
+    };
+    try { api = def.details(card.querySelector('.content'), dctx) || {}; } catch (e) { console.error(c.type, e); }
     // виджеты под панелью гаснут, чтобы не просвечивать сквозь неё
     const over = (o) => o.x < box.x + box.w && box.x < o.x + o.w && o.y < box.y + box.h && box.y < o.y + o.h;
     const hidden = [...this.inst.values()].filter((o) => over(o.cfg)).map((o) => {

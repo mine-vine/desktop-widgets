@@ -332,44 +332,164 @@
   });
 
   /* ===================== КАЛЕНДАРЬ ===================== */
-  // дни с событиями (из виджета «События»): точка под числом
+  // точки в дни событий (свои + из виджетов «События»), список ближайших (4×2) и панель дня по клику
+  const DAY_MS = 86400000;
+  const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const calPicked = new Map();   // id виджета → день, по которому кликнули (панель откроется на нём)
+  const calStart = (view, mon) => { const y = view.getFullYear(), mo = view.getMonth(), f = new Date(y, mo, 1).getDay(); return new Date(y, mo, 1 - (mon ? (f + 6) % 7 : f)); };
+  // сетка месяца: 7 названий дней + 42 дня; byDay — события по дням (точки), sel — выбранный день
+  function calGrid(view, mon, byDay, sel) {
+    const today = new Date().toDateString(), mo = view.getMonth(), start = calStart(view, mon);
+    // названия дней недели из локали: 2024-01-01 — понедельник
+    const dow = (i) => new Date(2024, 0, 1 + i).toLocaleDateString(W.locale, { weekday: 'short' }).slice(0, 2).replace(/^./, (c) => c.toUpperCase());
+    let html = (mon ? [0, 1, 2, 3, 4, 5, 6] : [6, 0, 1, 2, 3, 4, 5]).map((i) => `<div class="dow">${dow(i)}</div>`).join('');
+    for (let i = 0; i < 42; i++) {
+      const d = new Date(start); d.setDate(start.getDate() + i);
+      const key = d.toDateString(), cls = ['d'], wd = d.getDay(), evs = byDay.get(key);
+      if (d.getMonth() !== mo) cls.push('out');
+      if (wd === 0 || wd === 6) cls.push('we');
+      if (key === today) cls.push('today');
+      if (sel && key === sel.toDateString()) cls.push('sel');
+      let dots = '';
+      if (evs?.length) {
+        cls.push('has-ev');
+        const colors = [...new Set(evs.map((e) => e.color || 'var(--accent)'))].slice(0, 3);
+        dots = `<em>${colors.map((c) => `<i style="--c:${c}"></i>`).join('')}</em>`;
+      }
+      const title = evs?.length ? ` title="${esc(evs.slice(0, 6).map((e) => (e.allDay ? '' : W.eventTime(e.start) + ' ') + (e.title || '')).join('\n'))}"` : '';
+      html += `<div class="${cls.join(' ')}" data-d="${ymd(d)}"${title}><span>${d.getDate()}${dots}</span></div>`;
+    }
+    return html;
+  }
+  const parseYmd = (s) => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+  // события календаря: все источники (свои + «События») или только свои
+  const calLoad = (ctx, from, to, force) => {
+    const o = ctx.options;
+    W.eventSource(ctx.id, o.events === 'off' ? null : o);
+    if (o.events === 'off') return Promise.resolve({ list: [], errors: [] });
+    return W.eventsBetween(from, to, o.events === 'own' ? [ctx.id] : null, force);
+  };
+  const calTitle = (view) => `<b>${view.toLocaleString(W.locale, { month: 'long' })}</b><span>${view.getFullYear()}</span>`;
+  const calHead = () => `<div class="cal-head"><button class="cal-title" title="${L('К сегодняшнему дню', 'Go to today')}"></button><div class="cal-nav"><button class="p" title="${L('Предыдущий месяц', 'Previous month')}">‹</button><button class="n" title="${L('Следующий месяц', 'Next month')}">›</button></div></div>`;
+
   W.define('calendar', {
-    name: L('Календарь', 'Calendar'), icon: '📅', desc: L('Месяц с листанием', 'Month view'),
-    sizes: [[2, 2]],
-    defaults: { weekStart: W.lang === 'en' ? 'sun' : 'mon' },
-    options: [{ key: 'weekStart', label: L('Неделя начинается с', 'Week starts on'), type: 'select', choices: [['mon', L('Понедельника', 'Monday')], ['sun', L('Воскресенья', 'Sunday')]] }],
+    name: L('Календарь', 'Calendar'), icon: '📅', desc: L('Месяц с событиями; по клику — дела на день', 'Month with your events; click for the day'),
+    sizes: [[2, 2], [4, 2]],
+    detailsSize: [4, 3],
+    defaults: { weekStart: W.lang === 'en' ? 'sun' : 'mon', events: 'all', items: [], feeds: [] },
+    options: [
+      { key: 'weekStart', label: L('Неделя начинается с', 'Week starts on'), type: 'select', choices: [['mon', L('Понедельника', 'Monday')], ['sun', L('Воскресенья', 'Sunday')]] },
+      { key: 'events', label: L('События в календаре', 'Events in the calendar'), type: 'select', choices: [['all', L('Все: свои и из виджетов «События»', 'All: own and from Events widgets')], ['own', L('Только добавленные здесь', 'Only the ones added here')], ['off', L('Не показывать', 'Hide')]] },
+      { key: 'items', label: L('Свои события', 'Your events'), type: 'events' },
+      { key: 'feeds', label: L('Календари по ссылке (ICS)', 'Calendars by link (ICS)'), type: 'feeds' },
+    ],
     mount(el, ctx) {
-      el.innerHTML = `<div class="cal-head"><button class="cal-title" title="${L('К сегодняшнему дню', 'Go to today')}"></button><div class="cal-nav"><button class="p">‹</button><button class="n">›</button></div></div><div class="cal-grid"></div>`;
+      el.innerHTML = `<div class="cal-month">${calHead()}<div class="cal-grid"></div></div><div class="cal-side"><div class="cal-st">${L('Ближайшие', 'Coming up')}</div><div class="cal-list"></div></div>`;
       let view = new Date(); view.setDate(1);
-      let lastDay = '', marks = new Set();
+      let lastDay = '', byDay = new Map(), soon = [], token = 0;
+      const mon = () => ctx.options.weekStart !== 'sun';
       const render = () => {
-        const today = new Date(), y = view.getFullYear(), mo = view.getMonth(), mon = ctx.options.weekStart !== 'sun';
-        lastDay = today.toDateString();
-        q(el, '.cal-title').innerHTML = `<b>${view.toLocaleString(W.locale, { month: 'long' })}</b><span>${y}</span>`;
-        const start = mon ? (new Date(y, mo, 1).getDay() + 6) % 7 : new Date(y, mo, 1).getDay();
-        // названия дней недели из локали: 2024-01-01 — понедельник
-        const dow = (i) => new Date(2024, 0, 1 + i).toLocaleDateString(W.locale, { weekday: 'short' }).slice(0, 2).replace(/^./, (c) => c.toUpperCase());
-        const names = mon ? [0, 1, 2, 3, 4, 5, 6].map(dow) : [6, 0, 1, 2, 3, 4, 5].map(dow);
-        let html = names.map((d) => `<div class="dow">${d}</div>`).join('');
-        for (let i = 0; i < 42; i++) {
-          const d = new Date(y, mo, 1 - start + i), cls = ['d'], wd = d.getDay();
-          if (d.getMonth() !== mo) cls.push('out');
-          if (wd === 0 || wd === 6) cls.push('we');
-          if (d.toDateString() === today.toDateString()) cls.push('today');
-          if (marks.has(d.toDateString())) cls.push('ev');
-          html += `<div class="${cls.join(' ')}"><span>${d.getDate()}</span></div>`;
+        lastDay = new Date().toDateString();
+        q(el, '.cal-title').innerHTML = calTitle(view);
+        q(el, '.cal-grid').innerHTML = calGrid(view, mon(), byDay);
+        if (ctx.w >= 4) {
+          const now = new Date();
+          q(el, '.cal-list').innerHTML = soon.length ? W.eventRowsHTML(soon.filter((e) => W.isUpcoming(e, now)), { now, max: 12 })
+            : `<div class="ev-empty">${ctx.options.events === 'off' ? L('События скрыты в настройках', 'Events are hidden in settings') : L('На неделе ничего нет', 'Nothing this week')}</div>`;
         }
-        q(el, '.cal-grid').innerHTML = html;
       };
-      q(el, '.p').onclick = () => { view.setMonth(view.getMonth() - 1); render(); };
-      q(el, '.n').onclick = () => { view.setMonth(view.getMonth() + 1); render(); };
-      q(el, '.cal-title').onclick = () => { view = new Date(); view.setDate(1); render(); };
-      const off = bus.on('event-days', (s) => { marks = s; render(); });
-      render();
-      const t = setInterval(() => { if (new Date().toDateString() !== lastDay) render(); }, 60000);
-      return { update: render, destroy: () => { clearInterval(t); off(); } };
+      const load = async (force) => {
+        const my = ++token, t0 = new Date(); t0.setHours(0, 0, 0, 0);
+        const from = calStart(view, mon()), to = new Date(+from + 42 * DAY_MS), wk = new Date(+t0 + 7 * DAY_MS);
+        const r = await calLoad(ctx, new Date(Math.min(from, t0)), new Date(Math.max(to, wk)), force);
+        if (my !== token) return;
+        byDay = W.eventsByDay(r.list);
+        soon = r.list.filter((e) => e.start < wk);
+        render();
+      };
+      const go = (dm) => { if (dm) view.setMonth(view.getMonth() + dm); else { view = new Date(); view.setDate(1); } render(); load(); };
+      q(el, '.p').onclick = () => go(-1);
+      q(el, '.n').onclick = () => go(1);
+      q(el, '.cal-title').onclick = () => go(0);
+      // клик по дню: панель подробностей откроется на нём (сам клик дальше обрабатывает карточка)
+      q(el, '.cal-grid').addEventListener('click', (e) => { const d = e.target.closest('.d'); if (d) calPicked.set(ctx.id, d.dataset.d); });
+      const off = bus.on('events-changed', () => load());
+      render(); load();
+      const t = setInterval(() => { if (new Date().toDateString() !== lastDay) load(); else if (ctx.w >= 4) render(); }, 60000);
+      const reload = setInterval(() => load(true), 15 * 60 * 1000);
+      return { update: () => load(), destroy: () => { clearInterval(t); clearInterval(reload); off(); W.eventSource(ctx.id, null); } };
+    },
+    details(el, ctx) {
+      let sel = calPicked.has(ctx.id) ? parseYmd(calPicked.get(ctx.id)) : new Date();
+      calPicked.delete(ctx.id);
+      sel.setHours(0, 0, 0, 0);
+      let view = new Date(sel); view.setDate(1);
+      let byDay = new Map(), token = 0;
+      el.innerHTML = `<div class="cd-month">${calHead()}<div class="cal-grid"></div></div>
+        <div class="cd-day"><div class="cd-h"><b class="cd-t"></b><span class="cd-s"></span></div><div class="cd-list"></div>
+          <form class="cd-add"><input class="cd-name" maxlength="120" placeholder="${L('Новое событие', 'New event')}" /><input class="cd-time" type="time" title="${L('Время (можно не указывать)', 'Time (optional)')}" /><button type="submit" title="${L('Добавить', 'Add')}">+</button></form></div>`;
+      const mon = () => ctx.options.weekStart !== 'sun';
+      const renderDay = () => {
+        const s = sel.toLocaleDateString(W.locale, { weekday: 'long', day: 'numeric', month: 'long' });
+        q(el, '.cd-t').textContent = s[0].toUpperCase() + s.slice(1);
+        const list = byDay.get(sel.toDateString()) || [], now = new Date();
+        q(el, '.cd-s').textContent = list.length ? (W.lang === 'en' ? `${list.length} event${list.length > 1 ? 's' : ''}` : `${list.length} ${list.length % 10 === 1 && list.length % 100 !== 11 ? 'событие' : [2, 3, 4].includes(list.length % 10) && ![12, 13, 14].includes(list.length % 100) ? 'события' : 'событий'}`) : '';
+        const box = q(el, '.cd-list');
+        if (!list.length) { box.innerHTML = `<div class="ev-empty">${L('В этот день ничего нет. Добавьте событие ниже', 'Nothing on this day. Add an event below')}</div>`; return; }
+        box.innerHTML = W.eventRowsHTML(list, { now, days: false });
+        // свои события этого календаря можно удалить прямо здесь
+        [...box.querySelectorAll('.ev')].forEach((row, i) => {
+          const e = list[i];
+          if (e.owner !== ctx.id || !e.itemId) return;
+          const b = document.createElement('button');
+          b.className = 'cd-del'; b.title = L('Удалить событие', 'Delete event'); b.textContent = '×';
+          b.onclick = () => ctx.save({ items: (ctx.options.items || []).filter((x) => x.id !== e.itemId) });
+          row.appendChild(b);
+        });
+      };
+      const render = () => {
+        q(el, '.cal-title').innerHTML = calTitle(view);
+        q(el, '.cal-grid').innerHTML = calGrid(view, mon(), byDay, sel);
+        renderDay();
+      };
+      const load = async () => {
+        const my = ++token, from = calStart(view, mon());
+        const lo = new Date(Math.min(from, sel)), hi = new Date(Math.max(+from + 42 * DAY_MS, +sel + DAY_MS));
+        const r = await calLoad(ctx, lo, hi);
+        if (my !== token) return;
+        byDay = W.eventsByDay(r.list);
+        render();
+      };
+      const go = (dm) => {
+        if (dm) view.setMonth(view.getMonth() + dm);
+        else { sel = new Date(); sel.setHours(0, 0, 0, 0); view = new Date(sel); view.setDate(1); }
+        render(); load();
+      };
+      q(el, '.p').onclick = () => go(-1);
+      q(el, '.n').onclick = () => go(1);
+      q(el, '.cal-title').onclick = () => go(0);
+      q(el, '.cal-grid').addEventListener('click', (e) => {
+        const d = e.target.closest('.d'); if (!d) return;
+        sel = parseYmd(d.dataset.d);
+        if (sel.getMonth() !== view.getMonth() || sel.getFullYear() !== view.getFullYear()) { view = new Date(sel); view.setDate(1); render(); load(); }
+        else render();
+      });
+      q(el, '.cd-add').onsubmit = (e) => {
+        e.preventDefault();
+        const name = q(el, '.cd-name'), time = q(el, '.cd-time'), title = name.value.trim();
+        if (!title) { name.focus(); return; }
+        const item = { id: W.uid(), title, date: ymd(sel), time: time.value || '', repeat: 'none' };
+        const items = [...(ctx.options.items || []), item].sort((a, b) => (a.date + (a.time || '')).localeCompare(b.date + (b.time || '')));
+        // «Только свои» / «Не показывать» скрыли бы новое событие — показываем хотя бы свои
+        ctx.save(ctx.options.events === 'off' ? { items, events: 'own' } : { items });
+        name.value = ''; time.value = '';
+      };
+      const off = bus.on('events-changed', () => load());
+      render(); load();
+      return { destroy: off };
     },
   });
+
 
   /* ===================== НАПОМИНАНИЯ ===================== */
   W.define('reminders', {

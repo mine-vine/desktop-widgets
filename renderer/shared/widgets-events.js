@@ -142,41 +142,82 @@
     return list.flatMap((e) => expand(e.recurrenceId || !moved.has(e.uid) ? e : { ...e, exdates: [...(e.exdates || []), ...moved.get(e.uid)] }, from, to));
   };
 
-  // свои события из настроек → формат ICS-событий
-  const ownEvents = (items, color) => (items || []).filter((x) => x.title && x.date).map((x) => {
+
+  // свои события из настроек → формат ICS-событий (без цвета — берётся акцент темы)
+  const ownEvents = (items) => (items || []).filter((x) => x.title && x.date).map((x) => {
     const [y, mo, d] = x.date.split('-').map(Number), [h, mi] = (x.time || '00:00').split(':').map(Number);
     const rr = { weekly: 'WEEKLY', monthly: 'MONTHLY', yearly: 'YEARLY' }[x.repeat];
-    return { title: x.title, start: new Date(y, mo - 1, d, h, mi), allDay: !x.time, duration: x.time ? 3600000 : DAY, rrule: rr ? { FREQ: rr } : null, color: x.color || color, own: true };
+    return { title: x.title, start: new Date(y, mo - 1, d, h, mi), allDay: !x.time, duration: x.time ? 3600000 : DAY, rrule: rr ? { FREQ: rr } : null, color: x.color || null, own: true, itemId: x.id };
   });
 
   /* ---------- загрузка календарей (через главный процесс: CORS) ---------- */
   const feedCache = new Map();     // url → { t, events, error }
+  const inflight = new Map();      // url → Promise: календарь и события грузят одну ссылку один раз
   const feedKey = (url) => 'ics:' + url;
-  async function loadFeed(url, force) {
+  function loadFeed(url, force) {
     const c = feedCache.get(url);
-    if (c && !force && Date.now() - c.t < 15 * 60 * 1000) return c;
-    try {
-      const text = await window.api.fetchText(url);
-      const events = W.parseICS(text);
-      const r = { t: Date.now(), events };
-      feedCache.set(url, r);
-      try { localStorage.setItem(feedKey(url), text.length < 4e6 ? text : ''); } catch {}
-      return r;
-    } catch (e) {
-      // нет сети — показываем то, что загрузили в прошлый раз
-      const saved = localStorage.getItem(feedKey(url));
-      const r = { t: Date.now(), events: saved ? W.parseICS(saved) : [], error: true };
-      feedCache.set(url, r);
-      return r;
-    }
+    if (c && !force && Date.now() - c.t < 15 * 60 * 1000) return Promise.resolve(c);
+    if (inflight.has(url)) return inflight.get(url);
+    const p = (async () => {
+      try {
+        const text = await window.api.fetchText(url);
+        const r = { t: Date.now(), events: W.parseICS(text) };
+        try { localStorage.setItem(feedKey(url), text.length < 4e6 ? text : ''); } catch {}
+        return r;
+      } catch {
+        // нет сети — показываем то, что загрузили в прошлый раз
+        const saved = localStorage.getItem(feedKey(url));
+        return { t: Date.now(), events: saved ? W.parseICS(saved) : [], error: true };
+      }
+    })().then((r) => { feedCache.set(url, r); inflight.delete(url); return r; });
+    inflight.set(url, p);
+    return p;
   }
 
-  // дни с событиями — для точек в виджете «Календарь» (от всех виджетов событий сразу)
-  const dayMarks = new Map();
-  const publishDays = () => bus.emit('event-days', new Set([...dayMarks.values()].flatMap((s) => [...s])));
+  /* ---------- общий источник событий: виджеты «События» и «Календарь» ---------- */
+  // id виджета → { items, feeds }. «Календарь» показывает события всех источников, «События» — только свои.
+  const sources = new Map();
+  let changedT = 0;
+  const changed = () => { clearTimeout(changedT); changedT = setTimeout(() => bus.emit('events-changed'), 50); };
+  W.eventSource = (id, o) => {
+    const items = (o && o.items) || [], feeds = ((o && o.feeds) || []).filter((f) => f.url);
+    const key = JSON.stringify([items, feeds]), cur = sources.get(id);
+    if (!items.length && !feeds.length) { if (cur) { sources.delete(id); changed(); } return; }
+    if (cur?.key === key) return;
+    sources.set(id, { items, feeds, key });
+    changed();
+  };
+  // все повторы событий в [from, to) → { list, errors }; ids — только эти источники
+  W.eventsBetween = async (from, to, ids, force) => {
+    const use = [...sources.entries()].filter(([id]) => !ids || ids.includes(id));
+    let all = [];
+    const errors = [];
+    await Promise.all(use.map(async ([id, s]) => {
+      all = all.concat(W.expandEvents(ownEvents(s.items), from, to).map((e) => ({ ...e, owner: id })));
+      const res = await Promise.all(s.feeds.map((f) => loadFeed(f.url, force)));
+      res.forEach((r, i) => {
+        const f = s.feeds[i], color = f.color || W.EVENT_COLORS[i % W.EVENT_COLORS.length];
+        if (r.error) errors.push(f.name || L('календарь', 'calendar'));
+        all = all.concat(W.expandEvents(r.events, from, to).map((e) => ({ ...e, color, src: f.name || '' })));
+      });
+    }));
+    return { list: all.sort((a, b) => a.start - b.start || b.allDay - a.allDay), errors };
+  };
+  W.hasEventSources = () => sources.size > 0;
+  // события по дням: 'Mon Dec 08 2026' → [события] (многодневные — в каждый свой день)
+  W.eventsByDay = (list) => {
+    const m = new Map();
+    for (const e of list) {
+      const d = new Date(e.start); d.setHours(0, 0, 0, 0);
+      let k = 0;
+      do { const key = d.toDateString(); (m.get(key) || m.set(key, []).get(key)).push(e); d.setDate(d.getDate() + 1); k++; } while (k < 40 && d < e.end);
+    }
+    return m;
+  };
 
   const sameDay = (a, b) => a.toDateString() === b.toDateString();
   const timeFmt = (d) => d.toLocaleTimeString(W.locale, { hour: W.lang === 'en' ? 'numeric' : '2-digit', minute: '2-digit' });
+  W.eventTime = timeFmt;
   const dayLabel = (d) => {
     const today = new Date(), tm = new Date(today); tm.setDate(tm.getDate() + 1);
     if (sameDay(d, today)) return L('Сегодня', 'Today');
@@ -189,6 +230,20 @@
     const h = Math.floor(m / 60), r = m % 60;
     return L(`через ${h} ч${r ? ' ' + r + ' мин' : ''}`, `in ${h}h${r ? ' ' + r + 'm' : ''}`);
   };
+  // строки списка событий (общие для «Событий» и «Календаря»); days = false — без заголовков дней
+  W.eventRowsHTML = (list, { now = new Date(), days = true, max = 60 } = {}) => {
+    let html = '', last = '';
+    for (const e of list.slice(0, max)) {
+      const day = e.start < now && !e.allDay ? now : e.start, key = day.toDateString();
+      if (days && key !== last) { html += `<div class="ev-day">${esc(dayLabel(day))}</div>`; last = key; }
+      const live = !e.allDay && e.start <= now && e.end > now, soon = !e.allDay && e.start > now && e.start - now < 3 * 3600000;
+      const when = e.allDay ? L('весь день', 'all day') : timeFmt(e.start);
+      const sub = live ? `<b class="live">${L('сейчас', 'now')}</b>` : soon ? `<b>${inText(e.start - now)}</b>` : esc(e.location || e.src || '');
+      html += `<div class="ev ${live ? 'is-live' : ''}" style="--c:${e.color || 'var(--accent)'}"><i></i><span class="tm ${e.allDay ? 'ad' : ''}">${when}</span><span class="tt"><span class="nm">${esc(e.title || L('Без названия', 'Untitled'))}</span>${sub ? `<span class="sb">${sub}</span>` : ''}</span></div>`;
+    }
+    return html;
+  };
+  W.isUpcoming = (e, now = new Date()) => e.end > now || (e.allDay && sameDay(e.start, now));
 
   W.define('events', {
     name: L('События', 'Events'), icon: '🗓️', desc: L('Ближайшие встречи: свои и из Google, Outlook, Яндекс Календаря', 'Upcoming events: your own and from Google, Outlook, iCloud'),
@@ -209,23 +264,12 @@
         const o = ctx.options, now = new Date();
         q(el, '.ev-t').textContent = o.title || L('События', 'Events');
         { const s = now.toLocaleDateString(W.locale, { weekday: 'long', day: 'numeric', month: 'long' }); q(el, '.ev-date').textContent = s[0].toUpperCase() + s.slice(1); }
-        const upcoming = list.filter((e) => e.end > now || (e.allDay && sameDay(e.start, now)));
+        const upcoming = list.filter((e) => W.isUpcoming(e, now));
         const box = q(el, '.ev-list');
         if (!upcoming.length) {
           const empty = !(o.items || []).length && !(o.feeds || []).length;
           box.innerHTML = `<div class="ev-empty">${empty ? L('Добавьте событие или подключите календарь в настройках виджета', 'Add an event or connect a calendar in the widget settings') : L('Ближайших событий нет', 'No upcoming events')}</div>`;
-        } else {
-          let html = '', last = '';
-          for (const e of upcoming.slice(0, 60)) {
-            const day = e.start < now && !e.allDay ? now : e.start, key = day.toDateString();
-            if (key !== last) { html += `<div class="ev-day">${esc(dayLabel(day))}</div>`; last = key; }
-            const live = !e.allDay && e.start <= now && e.end > now, soon = !e.allDay && e.start > now && e.start - now < 3 * 3600000;
-            const when = e.allDay ? L('весь день', 'all day') : timeFmt(e.start);
-            const sub = live ? `<b class="live">${L('сейчас', 'now')}</b>` : soon ? `<b>${inText(e.start - now)}</b>` : esc(e.location || e.src || '');
-            html += `<div class="ev ${live ? 'is-live' : ''}" style="--c:${e.color}"><i></i><span class="tm ${e.allDay ? 'ad' : ''}">${when}</span><span class="tt"><span class="nm">${esc(e.title || L('Без названия', 'Untitled'))}</span>${sub ? `<span class="sb">${sub}</span>` : ''}</span></div>`;
-          }
-          box.innerHTML = html;
-        }
+        } else box.innerHTML = W.eventRowsHTML(upcoming, { now });
         q(el, '.ev-foot').textContent = errors.length ? `${L('Не обновилось', 'Not updated')}: ${errors.join(', ')}` : '';
         // уведомления (только рабочий стол)
         if (!ctx.preview && +o.remind) {
@@ -241,34 +285,20 @@
         }
       };
       const load = async (force) => {
-        const my = ++token, o = ctx.options, now = new Date();
-        const from = new Date(now.getFullYear(), now.getMonth(), now.getDate()), to = new Date(+from + (+o.days || 14) * DAY);
-        const accent = W.cssVar(ctx.card, '--accent', '#6e7bff');
-        let all = W.expandEvents(ownEvents(o.items, accent), from, to);
-        errors = [];
-        const feeds = (o.feeds || []).filter((f) => f.url);
-        const res = await Promise.all(feeds.map((f) => loadFeed(f.url, force)));
+        const my = ++token, now = new Date();
+        const from = new Date(now.getFullYear(), now.getMonth(), now.getDate()), to = new Date(+from + (+ctx.options.days || 14) * DAY);
+        W.eventSource(ctx.id, ctx.options);
+        const r = await W.eventsBetween(from, to, [ctx.id], force);
         if (my !== token) return;
-        res.forEach((r, i) => {
-          const f = feeds[i], color = f.color || W.EVENT_COLORS[i % W.EVENT_COLORS.length];
-          if (r.error) errors.push(f.name || L('календарь', 'calendar'));
-          all = all.concat(W.expandEvents(r.events, from, to).map((e) => ({ ...e, color, src: f.name || '' })));
-        });
-        list = all.sort((a, b) => a.start - b.start || b.allDay - a.allDay);
-        dayMarks.set(ctx.id, new Set(list.flatMap((e) => {
-          const out = [], d = new Date(e.start); d.setHours(0, 0, 0, 0);
-          for (let k = 0; k < 40 && d < e.end; k++, d.setDate(d.getDate() + 1)) out.push(d.toDateString());
-          return out.length ? out : [e.start.toDateString()];
-        })));
-        publishDays();
+        list = r.list; errors = r.errors;
         render();
       };
       load();
-      const tick = setInterval(render, 30000);                    // «через 5 мин», «сейчас», уведомления
-      const reload = setInterval(() => load(), 15 * 60 * 1000);   // календари — раз в 15 минут
+      const tick = setInterval(render, 30000);                        // «через 5 мин», «сейчас», уведомления
+      const reload = setInterval(() => load(true), 15 * 60 * 1000);   // календари — раз в 15 минут
       return {
         update: () => load(),
-        destroy() { clearInterval(tick); clearInterval(reload); dayMarks.delete(ctx.id); publishDays(); },
+        destroy() { clearInterval(tick); clearInterval(reload); W.eventSource(ctx.id, null); },
       };
     },
   });

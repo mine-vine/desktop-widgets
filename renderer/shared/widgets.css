@@ -156,6 +156,48 @@
 .wt-calendar .d.out { color: var(--faint); }
 .wt-calendar .d.we:not(.out) { color: color-mix(in srgb, var(--accent) 55%, var(--text)); }
 .wt-calendar .d.today span { background: var(--accent); color: #fff; border-radius: 50%; width: 21px; height: 21px; display: grid; place-items: center; font-weight: 700; }
+.wt-calendar .d { position: relative; cursor: pointer; }
+.wt-calendar .d > span { position: relative; width: 21px; height: 21px; display: grid; place-items: center; border-radius: 50%; transition: background .15s; }
+.wt-calendar .d:not(.today):hover > span { background: var(--chip); }
+/* точки событий: до трёх цветов календарей под числом */
+.wt-calendar .d em { position: absolute; left: 50%; bottom: -2px; transform: translateX(-50%); display: flex; gap: 2px; pointer-events: none; }
+.wt-calendar .d em i { width: 4px; height: 4px; border-radius: 50%; background: var(--c); }
+.wt-calendar .d.today em { bottom: -6px; }
+.wt-calendar .d.out em { opacity: .5; }
+/* 4×2: месяц слева, ближайшие события справа */
+.wt-calendar .content { flex-direction: row; gap: 14px; }
+.wt-calendar .cal-month { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.wt-calendar .cal-side { display: none; }
+.wt-calendar[data-size="4x2"] .cal-month { flex: 0 0 186px; }
+.wt-calendar[data-size="4x2"] .cal-side { display: flex; flex-direction: column; flex: 1; min-width: 0; border-left: 1px solid var(--chip2); padding-left: 14px; }
+.wt-calendar .cal-st { color: var(--accent); font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .4px; margin-bottom: 2px; }
+.wt-calendar :is(.cal-list, .cd-list) { flex: 1; overflow-y: auto; min-height: 0; padding-right: 2px; mask-image: linear-gradient(180deg, #000 calc(100% - 14px), transparent); }
+.wt-calendar :is(.cal-list, .cd-list)::-webkit-scrollbar { width: 3px; }
+.wt-calendar :is(.cal-list, .cd-list)::-webkit-scrollbar-thumb { background: var(--chip2); border-radius: 3px; }
+.wt-calendar .cal-list .ev-day:first-child { margin-top: 4px; }
+/* панель дня по клику */
+.w-detail.wt-calendar .content { gap: 20px; }
+.w-detail.wt-calendar .cd-month { flex: 0 0 214px; display: flex; flex-direction: column; }
+.w-detail.wt-calendar .cal-grid { row-gap: 2px; font-size: 12.5px; }
+.w-detail.wt-calendar .d { height: 31px; }
+.w-detail.wt-calendar .d > span { width: 27px; height: 27px; }
+.w-detail.wt-calendar .d.today span { width: 27px; height: 27px; }
+.w-detail.wt-calendar .d.sel:not(.today) > span { background: color-mix(in srgb, var(--accent) 28%, transparent); font-weight: 700; }
+.w-detail.wt-calendar .d.sel.today > span { box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent); }
+.wt-calendar .cd-day { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.wt-calendar .cd-h { padding-right: 30px; min-height: 30px; margin-bottom: 4px; }
+.wt-calendar .cd-t { display: block; font-size: 14px; font-weight: 700; line-height: 1.25; }
+.wt-calendar .cd-s { font-size: 11px; color: var(--muted); }
+.wt-calendar .cd-del { grid-column: 3; grid-row: 1 / span 2; align-self: center; width: 22px; height: 22px; border-radius: 50%; font-size: 16px; line-height: 1; color: var(--muted); opacity: 0; transition: .15s; }
+.wt-calendar .ev:hover .cd-del { opacity: 1; }
+.wt-calendar .cd-del:hover { background: var(--chip2); color: var(--text); }
+.wt-calendar .cd-add { display: grid; grid-template-columns: 1fr 30px; gap: 6px; margin-top: 8px; }
+.wt-calendar .cd-add input { min-width: 0; background: var(--chip); border: 1px solid transparent; border-radius: 8px; color: var(--text); font: inherit; font-size: 12px; padding: 6px 8px; outline: none; }
+.wt-calendar .cd-add input:focus { border-color: color-mix(in srgb, var(--accent) 60%, transparent); }
+.wt-calendar .cd-add input::placeholder { color: var(--faint); }
+.wt-calendar .cd-name { grid-column: 1 / -1; }
+.wt-calendar .cd-add button { border-radius: 8px; background: var(--accent); color: #fff; font-size: 18px; line-height: 1; font-weight: 600; }
+.wt-calendar .cd-add button:hover { filter: brightness(1.1); }
 
 /* ================= напоминания ================= */
 .wt-reminders .content { padding-bottom: 54px; }
@@ -346,11 +388,6 @@
 .wt-system .sd-chart canvas { flex: 1; width: 100%; min-height: 0; margin-top: 3px; }
 .wt-system .sd-foot { display: flex; justify-content: space-between; gap: 10px; color: var(--faint); font-size: 10.5px; margin-top: 8px; }
 
-/* календарь: день с событиями */
-.wt-calendar .d.ev span { position: relative; }
-.wt-calendar .d.ev span::after { content: ""; position: absolute; left: 50%; bottom: -3px; width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: var(--accent); }
-.wt-calendar .d.today.ev span::after { background: var(--text); bottom: 2px; }
-
 /* ================= события ================= */
 .wt-events .content { padding: 16px 16px 12px; }
 .wt-events .ev-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
@@ -358,25 +395,29 @@
 .wt-events .ev-date { color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .wt-events .ev-list { flex: 1; overflow-y: auto; margin-top: 6px; padding-right: 2px; min-height: 0; mask-image: linear-gradient(180deg, #000 calc(100% - 18px), transparent); }
 .wt-events .ev-list::-webkit-scrollbar { width: 3px; } .wt-events .ev-list::-webkit-scrollbar-thumb { background: var(--chip2); border-radius: 3px; }
-.wt-events .ev-day { font-size: 10.5px; font-weight: 700; letter-spacing: .4px; text-transform: uppercase; color: var(--muted); margin: 9px 0 3px; }
-.wt-events .ev-day:first-child { margin-top: 2px; }
-.wt-events .ev { display: grid; grid-template-columns: 3px 50px 1fr; gap: 8px; align-items: start; padding: 5px 0; }
-.wt-events .ev > i { align-self: stretch; border-radius: 3px; background: var(--c); }
-.wt-events .ev .tm { font-size: 12px; font-variant-numeric: tabular-nums; color: var(--muted); padding-top: 1px; }
-.wt-events .ev .tm.ad { font-size: 10.5px; white-space: nowrap; padding-top: 2px; }
-.wt-events .ev .tm { white-space: nowrap; }
+:is(.wt-events, .wt-calendar) .ev-day { font-size: 10.5px; font-weight: 700; letter-spacing: .4px; text-transform: uppercase; color: var(--muted); margin: 9px 0 3px; }
+:is(.wt-events, .wt-calendar) .ev-day:first-child { margin-top: 2px; }
+:is(.wt-events, .wt-calendar) .ev { display: grid; grid-template-columns: 3px 50px 1fr; gap: 8px; align-items: start; padding: 5px 0; }
+:is(.wt-events, .wt-calendar) .ev > i { align-self: stretch; border-radius: 3px; background: var(--c); }
+:is(.wt-events, .wt-calendar) .ev .tm { font-size: 12px; font-variant-numeric: tabular-nums; color: var(--muted); padding-top: 1px; }
+:is(.wt-events, .wt-calendar) .ev .tm.ad { font-size: 10.5px; white-space: nowrap; padding-top: 2px; }
+:is(.wt-events, .wt-calendar) .ev .tm { white-space: nowrap; }
 html[lang="en"] .wt-events:not([data-size="2x2"]) .ev { grid-template-columns: 3px 58px 1fr; }
-.wt-events .ev .tt { min-width: 0; display: flex; flex-direction: column; }
-.wt-events .ev .nm { font-size: 13px; font-weight: 600; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.wt-events .ev .sb { font-size: 11px; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.wt-events .ev .sb b { color: var(--c); font-weight: 600; }
-.wt-events .ev .sb b.live { color: var(--ok); }
-.wt-events .ev.is-live { background: color-mix(in srgb, var(--c) 14%, transparent); border-radius: 8px; margin: 0 -6px; padding: 5px 6px; }
-.wt-events .ev-empty { color: var(--faint); font-size: 12px; text-align: center; margin: 24px auto 0; max-width: 220px; line-height: 1.4; }
+:is(.wt-events, .wt-calendar) .ev .tt { min-width: 0; display: flex; flex-direction: column; }
+:is(.wt-events, .wt-calendar) .ev .nm { font-size: 13px; font-weight: 600; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+:is(.wt-events, .wt-calendar) .ev .sb { font-size: 11px; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+:is(.wt-events, .wt-calendar) .ev .sb b { color: var(--c); font-weight: 600; }
+:is(.wt-events, .wt-calendar) .ev .sb b.live { color: var(--ok); }
+:is(.wt-events, .wt-calendar) .ev.is-live { background: color-mix(in srgb, var(--c) 14%, transparent); border-radius: 8px; margin: 0 -6px; padding: 5px 6px; }
+:is(.wt-events, .wt-calendar) .ev-empty { color: var(--faint); font-size: 12px; text-align: center; margin: 24px auto 0; max-width: 220px; line-height: 1.4; }
 .wt-events .ev-foot { color: #ff8a8a; font-size: 10.5px; margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .wt-events .ev-foot:empty { display: none; }
 .wt-events[data-size="2x2"] .ev-date { display: none; }
-.wt-events[data-size="2x2"] .ev { grid-template-columns: 3px 1fr; }
-.wt-events[data-size="2x2"] .ev .tm { grid-column: 2; font-size: 10.5px; padding: 0; }
-.wt-events[data-size="2x2"] .ev .tt { grid-column: 2; }
-.wt-events[data-size="2x2"] .ev > i { grid-row: span 2; }
+:is(.wt-events[data-size="2x2"], .wt-calendar) .ev { grid-template-columns: 3px 1fr; }
+:is(.wt-events[data-size="2x2"], .wt-calendar) .ev .tm { grid-column: 2; font-size: 10.5px; padding: 0; }
+:is(.wt-events[data-size="2x2"], .wt-calendar) .ev .tt { grid-column: 2; }
+:is(.wt-events[data-size="2x2"], .wt-calendar) .ev > i { grid-row: span 2; }
+
+/* календарь: строки событий (после общих правил — перекрывают их) */
+.wt-calendar .ev-empty { margin-top: 18px; }
+.wt-calendar .content .ev { grid-template-columns: 3px 1fr auto; gap: 1px 8px; padding: 4px 0; }

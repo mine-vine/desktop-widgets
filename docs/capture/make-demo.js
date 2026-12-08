@@ -81,7 +81,7 @@ const config = {
   widgets: [
     mk('clock', 0, 0, 2, 2, { style: 'analog', seconds: true, sweep: 'smooth', h24: true, date: true }),
     mk('weather', 2, 0, 2, 2, { city: EN ? { name: 'London', lat: 51.5072, lon: -0.1276 } : { name: 'Москва', lat: 55.7558, lon: 37.6173 }, units: 'c' }),
-    mk('calendar', 4, 0, 2, 2, { weekStart: EN ? 'sun' : 'mon' }),
+    mk('calendar', 4, 0, 2, 2, { weekStart: EN ? 'sun' : 'mon', events: 'all', items: [], feeds: [] }),
     mk('media', 0, 2, 4, 2, { showApp: true }),
     mk('pomodoro', 4, 2, 2, 2, { work: 25, rest: 5, longRest: 15, sound: true }),
     mk('system', 0, 4, 2, 2, { style: 'bars' }),

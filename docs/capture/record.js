@@ -5,6 +5,7 @@
 //   WIDGETS_RECORD_FPS  = кадров в секунду (по умолчанию 30)
 //   WIDGETS_RECORD_BG   = картинка-подложка (обои); без неё — чёрный фон (для окна настройки не нужна)
 //   WIDGETS_FRAME_WIDTH = ширина видео (по умолчанию 1280)
+//   WIDGETS_RECORD_PRESET = пресет x264 (по умолчанию slow; для 2560 px нужен veryfast, иначе ffmpeg не успевает)
 const { spawn } = require('child_process');
 
 module.exports = function record(win) {
@@ -22,7 +23,7 @@ module.exports = function record(win) {
         ? ['-y', '-loop', '1', '-framerate', String(fps), '-i', bg, ...input, '-filter_complex',
           `[0]scale=${W}:-2,crop=${W}:${H}:0:0[bg];[bg][1]overlay=shortest=1:alpha=premultiplied,format=yuv420p`]
         : ['-y', ...input, '-vf', 'format=yuv420p'];
-      ff = spawn('ffmpeg', [...args, '-c:v', 'libx264', '-preset', 'slow', '-crf', '20', '-movflags', '+faststart', out], { stdio: ['pipe', 'ignore', 'inherit'] });
+      ff = spawn('ffmpeg', [...args, '-c:v', 'libx264', '-preset', process.env.WIDGETS_RECORD_PRESET || 'slow', '-crf', process.env.WIDGETS_RECORD_PRESET ? '14' : '20', '-movflags', '+faststart', out], { stdio: ['pipe', 'ignore', 'inherit'] });
       ff.on('close', resolve);
     };
     win.webContents.beginFrameSubscription(false, (img) => { last = img; });

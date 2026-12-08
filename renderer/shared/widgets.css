@@ -261,6 +261,12 @@
 .wt-pomodoro .pm-dots { display: flex; gap: 4px; margin-left: 4px; }
 .wt-pomodoro .pm-dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--chip2); }
 .wt-pomodoro .pm-dots i.on { background: var(--accent); }
+/* «поверх всех окон»: булавка в углу, заметна при наведении или когда включена */
+.wt-pomodoro .pm-pin { position: absolute; top: 10px; right: 10px; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; opacity: 0; transition: opacity .15s, background .15s; z-index: 2; }
+.wt-pomodoro:hover .pm-pin { opacity: .55; }
+.wt-pomodoro .pm-pin:hover { opacity: 1; background: var(--chip); }
+.wt-pomodoro .pm-pin.on { opacity: .9; color: var(--accent); }
+.wt-pomodoro .pm-pin svg { width: 15px; height: 15px; fill: currentColor; }
 
 /* ================= быстрый запуск ================= */
 .wt-launcher .content { padding: 14px; }

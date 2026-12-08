@@ -43,6 +43,7 @@ ipcMain.on('config:set', (e, cfg) => {
   const was = lang();
   config = cfg; saveConfig(); broadcast('config', cfg, e.sender);
   if (lang() !== was) applyLang();
+  syncFloats();
 });
 
 // ================= язык =================
@@ -57,6 +58,7 @@ ipcMain.on('lang:get', (e) => { e.returnValue = lang(); });
 function applyLang() {
   desk?.reload();
   editor?.reload();
+  floats.forEach((w) => w.reload());
   if (tray) { buildMenu(); tray.setToolTip('Desktop Widgets'); }
 }
 
@@ -101,6 +103,8 @@ function attachDesk() {
 }
 // после перезапуска Проводника рабочий стол новый — встраиваемся заново; живое окно держим внизу
 setInterval(() => {
+  // свернуть виджеты нельзя (у окон нет кнопки на панели задач — вернуть было бы нечем): Win+D и т.п. — разворачиваем обратно
+  for (const w of [desk, ...floats.values()]) if (w && !w.isDestroyed() && w.isMinimized()) w.showInactive();
   if (!desk || !desk.isVisible()) return;
   try {
     if (deskLive !== wantLive()) attachDesk();
@@ -117,12 +121,85 @@ function fitDeskToScreen() {
   sendWallpaper();
 }
 
+// ================= виджеты поверх всех окон =================
+// Виджет с options.onTop рисуется не на рабочем столе, а в своём маленьком окне поверх программ.
+// Окно можно перетаскивать за карточку; место запоминаем в float-pos.json.
+const floats = new Map();   // id виджета → окно
+const floatPosFile = path.join(app.getPath('userData'), 'float-pos.json');
+let floatPos = {};
+try { floatPos = JSON.parse(fs.readFileSync(floatPosFile, 'utf8')) || {}; } catch {}
+let floatPosTimer = null;
+const saveFloatPos = () => {
+  clearTimeout(floatPosTimer);
+  floatPosTimer = setTimeout(() => fs.writeFile(floatPosFile, JSON.stringify(floatPos), () => {}), 500);
+};
+const FLOAT_PAD = 24;   // = W.MARGIN: карточка стоит с таким отступом от края окна (как клетка 0 на столе)
+const cellSpan = (n) => n * 100 + (n - 1) * 14;   // = W.span
+function floatBounds(w) {
+  const s = config?.theme?.scale || 1;
+  const width = Math.round((cellSpan(w.w) + 2 * FLOAT_PAD) * s), height = Math.round((cellSpan(w.h) + 2 * FLOAT_PAD) * s);
+  // по умолчанию — там же, где виджет стоял на рабочем столе
+  const wa = screen.getPrimaryDisplay().workArea;
+  const p = floatPos[w.id] || { x: wa.x + Math.round(w.x * 114 * s), y: wa.y + Math.round(w.y * 114 * s) };
+  // экран могли отключить — возвращаем окно в видимую область
+  const d = screen.getDisplayMatching({ x: p.x, y: p.y, width, height }).workArea;
+  const x = Math.min(Math.max(p.x, d.x - FLOAT_PAD * s), d.x + d.width - width + FLOAT_PAD * s);
+  const y = Math.min(Math.max(p.y, d.y - FLOAT_PAD * s), d.y + d.height - height + FLOAT_PAD * s);
+  return { x: Math.round(x), y: Math.round(y), width, height };
+}
+function syncFloats() {
+  const want = new Map((config?.widgets || []).filter((w) => w.options?.onTop === true).map((w) => [w.id, w]));
+  for (const [id, win] of floats) if (!want.has(id)) { floats.delete(id); win.destroy(); }
+  for (const [id, w] of want) {
+    const b = floatBounds(w);
+    const old = floats.get(id);
+    if (old) {
+      const cur = old.getBounds();
+      if (cur.width !== b.width || cur.height !== b.height) old.setBounds({ x: cur.x, y: cur.y, width: b.width, height: b.height });
+      continue;
+    }
+    const win = new BrowserWindow({
+      ...b, frame: false, transparent: true, resizable: false, minimizable: false, maximizable: false,
+      fullscreenable: false, skipTaskbar: true, hasShadow: false, alwaysOnTop: true, show: false, backgroundColor: '#00000000',
+      title: 'Desktop Widgets', webPreferences: { preload: PRELOAD, contextIsolation: true, sandbox: false },
+    });
+    desktop.setRegion(win, []);   // до отрисовки окно не перехватывает клики
+    win.loadFile(path.join(__dirname, 'renderer', 'float.html'), { query: { id } });
+    // «поверх всех» включаем уже у показанного окна — до показа Windows этот флаг теряет
+    win.once('ready-to-show', () => { win.showInactive(); win.setAlwaysOnTop(true, 'screen-saver'); });
+    win.webContents.on('console-message', (e) => { if (e.level === 'error') console.error('[float]', e.message); });
+    win.on('closed', () => { if (floats.get(id) === win) floats.delete(id); });
+    floats.set(id, win);
+  }
+}
+
+// Перетаскивание окна «поверх всех»: пока кнопка мыши зажата на карточке, окно едет за курсором.
+// (CSS-область перетаскивания не годится: в ней перестают нажиматься кнопки виджета)
+let floatDrag = null;
+const stopFloatDrag = () => { if (floatDrag) { clearInterval(floatDrag.timer); floatDrag = null; } };
+ipcMain.on('float:drag', (e, on) => {
+  stopFloatDrag();
+  const win = BrowserWindow.fromWebContents(e.sender);
+  const id = [...floats].find(([, w]) => w === win)?.[0];
+  if (!on || !id) return;
+  const c = screen.getCursorScreenPoint(), [wx, wy] = win.getPosition();
+  const dx = c.x - wx, dy = c.y - wy, t0 = Date.now();
+  const timer = setInterval(() => {
+    if (win.isDestroyed() || Date.now() - t0 > 60000) return stopFloatDrag();   // страховка, если отпускание потерялось
+    const p = screen.getCursorScreenPoint();
+    win.setPosition(p.x - dx, p.y - dy);
+    floatPos[id] = { x: p.x - dx, y: p.y - dy }; saveFloatPos();
+  }, 16);
+  floatDrag = { timer };
+});
+
 // Форма окна = прямоугольники виджетов: клики мимо виджетов уходят на рабочий стол.
 ipcMain.on('region:set', (e, rects) => {
-  if (!desk || e.sender !== desk.webContents) return;
-  const k = screen.getPrimaryDisplay().scaleFactor * desk.webContents.getZoomFactor();
+  const win = BrowserWindow.fromWebContents(e.sender);
+  if (!win || (win !== desk && ![...floats.values()].includes(win))) return;
+  const k = screen.getPrimaryDisplay().scaleFactor * win.webContents.getZoomFactor();
   try {
-    desktop.setRegion(desk, rects.map((r) => ({
+    desktop.setRegion(win, rects.map((r) => ({
       x: Math.round(r.x * k), y: Math.round(r.y * k), w: Math.round(r.w * k), h: Math.round(r.h * k), r: Math.round(r.r * k),
     })));
   } catch (err) { console.error('region:', err); }
@@ -454,6 +531,7 @@ app.whenReady().then(() => {
     desktopCapturer.getSources({ types: ['screen'] }).then((s) => cb({ video: s[0], audio: 'loopback' })).catch(() => cb({}));
   });
   createDesk();
+  syncFloats();
   tray = new Tray(trayIcon());
   tray.setToolTip('Desktop Widgets');
   tray.on('click', openEditor);

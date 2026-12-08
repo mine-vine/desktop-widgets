@@ -10,37 +10,53 @@
   W.define('pomodoro', {
     name: L('Помодоро', 'Pomodoro'), icon: '🍅', desc: L('Таймер работы и перерывов', 'Focus and break timer'),
     sizes: [[2, 2]],
-    defaults: { work: 25, rest: 5, longRest: 15, sound: true },
+    floatable: true,   // можно вынести поверх всех окон (options.onTop, см. float.js)
+    defaults: { work: 25, rest: 5, longRest: 15, sound: true, onTop: false },
     options: [
       { key: 'work', label: L('Работа, мин', 'Focus, min'), type: 'number', min: 1, max: 120 },
       { key: 'rest', label: L('Перерыв, мин', 'Break, min'), type: 'number', min: 1, max: 60 },
       { key: 'longRest', label: L('Длинный перерыв (после 4), мин', 'Long break (after 4), min'), type: 'number', min: 1, max: 60 },
       { key: 'sound', label: L('Звуковой сигнал', 'Sound'), type: 'toggle' },
+      { key: 'onTop', label: L('Поверх всех окон', 'Always on top'), type: 'toggle' },
     ],
     mount(el, ctx) {
       const C = 2 * Math.PI * 50;
-      el.innerHTML = `<div class="pm-mode"></div><div class="pm-ring"><svg viewBox="0 0 112 112"><circle class="pm-track" cx="56" cy="56" r="50"/>
+      el.innerHTML = `<button class="pm-pin" title=""><svg viewBox="0 0 24 24"><path d="M16 3l5 5-2.5 1.5-3.6 3.6.6 4.4-1.5 1.5-4-4L5 20l-1-1 5-5-4-4L6.5 8.5l4.4.6 3.6-3.6z"/></svg></button>
+        <div class="pm-mode"></div><div class="pm-ring"><svg viewBox="0 0 112 112"><circle class="pm-track" cx="56" cy="56" r="50"/>
         <circle class="pm-prog" cx="56" cy="56" r="50" stroke-dasharray="${C}" stroke-dashoffset="0"/></svg><div class="pm-time"></div></div>
         <div class="pm-ctrl"><button class="round-btn go" title="${L('Старт/пауза', 'Start/pause')}"></button><button class="round-btn reset" title="${L('Сбросить', 'Reset')}"><svg viewBox="0 0 24 24"><path d="M12 5V2L7 6l5 4V7a5 5 0 1 1-5 5H5a7 7 0 1 0 7-7z"/></svg></button><div class="pm-dots"></div></div>`;
       const today = () => new Date().toDateString();
       const st = { mode: 'work', left: ctx.options.work * 60, running: false, done: ctx.store.get('done', { day: today(), n: 0 }) };
       if (st.done.day !== today()) st.done = { day: today(), n: 0 };
       const total = () => 60 * (st.mode === 'work' ? ctx.options.work : st.mode === 'long' ? ctx.options.longRest : ctx.options.rest);
-      let endAt = 0;
+      let endAt = 0, lastTotal = 0;
+      // состояние таймера переживает переезд виджета между рабочим столом и окном поверх всех (и перезапуск)
+      const saved = ctx.preview ? null : ctx.store.get('timer', null);
+      if (saved && ['work', 'rest', 'long'].includes(saved.mode)) {
+        st.mode = saved.mode; st.running = !!saved.running; endAt = saved.endAt || 0;
+        st.left = st.running ? Math.max(0, (endAt - Date.now()) / 1000) : Math.min(saved.left ?? total(), total());
+      } else st.left = total();
+      lastTotal = total();
+      const keep = () => { if (!ctx.preview) ctx.store.set('timer', { mode: st.mode, left: st.left, running: st.running, endAt }); };
+      const pin = q(el, '.pm-pin');
+      pin.hidden = ctx.preview;
+      pin.onclick = () => ctx.save({ onTop: !ctx.options.onTop });
       const render = () => {
+        pin.classList.toggle('on', !!ctx.options.onTop);
+        pin.title = ctx.options.onTop ? L('Вернуть на рабочий стол', 'Back to the desktop') : L('Поверх всех окон', 'Always on top');
         q(el, '.pm-mode').textContent = st.mode === 'work' ? L('Фокус', 'Focus') : st.mode === 'long' ? L('Длинный перерыв', 'Long break') : L('Перерыв', 'Break');
         q(el, '.pm-time').textContent = `${pad(Math.floor(st.left / 60))}:${pad(Math.floor(st.left % 60))}`;
         q(el, '.pm-prog').style.strokeDashoffset = C * (1 - st.left / total());
         q(el, '.go').innerHTML = st.running ? '<svg viewBox="0 0 24 24"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg>' : '<svg viewBox="0 0 24 24"><path d="M7 4v16l13-8z"/></svg>';
         q(el, '.pm-dots').innerHTML = [0, 1, 2, 3].map((i) => `<i class="${i < st.done.n % 4 || (st.done.n && st.done.n % 4 === 0 && st.mode === 'long') ? 'on' : ''}"></i>`).join('');
       };
-      const next = () => {
+      const next = (quiet) => {
         if (st.mode === 'work') {
           st.done.n++; ctx.store.set('done', st.done);
           st.mode = st.done.n % 4 === 0 ? 'long' : 'rest';
         } else st.mode = 'work';
-        st.left = total(); st.running = false;
-        if (!ctx.preview) {
+        st.left = total(); st.running = false; keep();
+        if (!ctx.preview && !quiet) {
           if (ctx.options.sound) W.chime();
           new Notification(L('Помодоро', 'Pomodoro'), { body: st.mode === 'work' ? L('Перерыв окончен — за работу!', 'Break is over — back to work!') : L('Время отдохнуть', 'Time for a break') });
         }
@@ -51,10 +67,21 @@
         if (st.left <= 0) next();
         render();
       }, 500);
-      q(el, '.go').onclick = () => { st.running = !st.running; if (st.running) endAt = Date.now() + st.left * 1000; render(); };
-      q(el, '.reset').onclick = () => { st.running = false; st.mode = 'work'; st.left = total(); render(); };
+      q(el, '.go').onclick = () => { st.running = !st.running; if (st.running) endAt = Date.now() + st.left * 1000; keep(); render(); };
+      q(el, '.reset').onclick = () => { st.running = false; st.mode = 'work'; st.left = total(); keep(); render(); };
+      // таймер дотикал, пока виджет переезжал или приложение было закрыто
+      // (давно — без сигнала: напоминать о перерыве, который был час назад, незачем)
+      if (st.running && st.left <= 0) next(Date.now() - endAt > 60000);
       render();
-      return { update() { if (!st.running) { st.left = total(); } render(); }, destroy: () => clearInterval(t) };
+      return {
+        update() {
+          // новая длительность: не начатый таймер берёт её сразу, поставленный на паузу — сохраняет остаток
+          const T = total();
+          if (!st.running && (st.left === lastTotal || st.left > T)) { st.left = T; keep(); }
+          lastTotal = T; render();
+        },
+        destroy: () => clearInterval(t),
+      };
     },
   });
 

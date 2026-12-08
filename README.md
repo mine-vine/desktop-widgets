@@ -99,7 +99,7 @@ Find a widget, click it, and it takes the next free spot. Drag widgets around th
 | 📅 | **Calendar** | month view with colored dots for your events; 4×2 adds a "Coming up" list; click for the day's events and quick add |
 | 🗓️ | **Events** | upcoming events: your own plus Google / Outlook / iCloud / Yandex calendars, with notifications |
 | ⏳ | **Countdown** | days and hours left until an event |
-| 🍅 | **Pomodoro** | focus and break timer with a sound |
+| 🍅 | **Pomodoro** | focus and break timer with a sound; pin it to float on top of all windows |
 | ✅ | **Reminders** | to-do list with timed notifications |
 | 📝 | **Note** | sticky note you edit right on the desktop |
 | 🚀 | **Launcher** | shortcuts to apps, folders and sites with their real icons |

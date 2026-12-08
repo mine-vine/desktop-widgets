@@ -23,5 +23,6 @@ contextBridge.exposeInMainWorld('api', {
   fetchJson: (url) => ipcRenderer.invoke('fetch:json', url),
   fetchText: (url) => ipcRenderer.invoke('fetch:text', url),
   setRegion: (rects) => ipcRenderer.send('region:set', rects),
+  floatDrag: (on) => ipcRenderer.send('float:drag', on),   // окно «поверх всех» тянут мышью за карточку
   openEditor: () => ipcRenderer.send('editor:open'),
 });

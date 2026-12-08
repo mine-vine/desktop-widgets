@@ -52,14 +52,14 @@ W.imageAccent = (src) => new Promise((resolve) => {
       const r = px[i], gg = px[i + 1], b = px[i + 2], mx = Math.max(r, gg, b), mn = Math.min(r, gg, b), l = (mx + mn) / 510;
       if (mx === mn || l < 0.12 || l > 0.93) continue;
       const s = (mx - mn) / (255 - Math.abs(mx + mn - 255));
-      if (s < 0.25) continue;
+      if (s < 0.18) continue;                      // приглушённые обложки (сепия, плёнка) тоже дают цвет
       let h = mx === r ? (gg - b) / (mx - mn) : mx === gg ? 2 + (b - r) / (mx - mn) : 4 + (r - gg) / (mx - mn);
       h = ((h * 60) + 360) % 360;
       const w = s * s * (1 - Math.abs(l - 0.55)), bin = bins[Math.floor(h / 15)];
       bin[0] += w; bin[1] += r * w; bin[2] += gg * w; bin[3] += b * w;
     }
     const best = bins.reduce((a, b) => (b[0] > a[0] ? b : a));
-    if (best[0] < 6) return resolve(null);
+    if (best[0] < 3) return resolve(null);
     // в HSL: насыщенность не ниже 0.6, яркость 0.52–0.66 — читается и на тёмном, и на светлом фоне
     let [r, gg, b] = best.slice(1).map((v) => v / best[0] / 255);
     const mx = Math.max(r, gg, b), mn = Math.min(r, gg, b), d = mx - mn;

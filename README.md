@@ -4,112 +4,144 @@
 
 # Desktop Widgets
 
-**Красивые виджеты прямо на рабочем столе Windows** — часы, погода, музыка, календарь, заметки и ещё 11 штук.
-Матовое и жидкое стекло, темы в один клик и живые обои Wallpaper Engine под стеклом.
+**Beautiful widgets right on your Windows desktop**: clock, weather, music, calendar, events, notes and 11 more.
+Frosted and liquid glass, one-click themes, and live Wallpaper Engine wallpapers showing through the glass.
 
-[![Скачать для Windows](https://img.shields.io/badge/Скачать_для_Windows-v1.2.0-6e7bff?style=for-the-badge&logo=windows11&logoColor=white)](https://github.com/mine-vine/desktop-widgets/releases/latest)
+[![Download for Windows](https://img.shields.io/badge/Download_for_Windows-v1.3.0-6e7bff?style=for-the-badge&logo=windows11&logoColor=white)](https://github.com/mine-vine/desktop-widgets/releases/latest)
 
 ![Windows 10/11](https://img.shields.io/badge/Windows-10%20%7C%2011-0a84ff?logo=windows11&logoColor=white)
 ![Electron](https://img.shields.io/badge/Electron-45-47848f?logo=electron&logoColor=white)
-![Размер](https://img.shields.io/badge/установщик-108_МБ-555)
+![Languages](https://img.shields.io/badge/UI-English%20%7C%20Русский-555)
 
-<img src="docs/images/desktop.png" alt="Виджеты на рабочем столе" />
+**English** · [Русский](README.ru.md)
+
+<img src="docs/images/en/desktop.png" alt="Widgets on the desktop" />
 
 </div>
 
-## Установка
+## Install
 
-1. Откройте [последний релиз](https://github.com/mine-vine/desktop-widgets/releases/latest) и скачайте **`DesktopWidgets-Setup-<версия>.exe`**.
-2. Запустите файл. Установка в один клик, **без прав администратора** — через пару секунд виджеты уже на рабочем столе,
-   а рядом откроется окно настройки.
-3. На рабочем столе и в меню «Пуск» появится ярлык **Desktop Widgets**.
-
+1. Open the [latest release](https://github.com/mine-vine/desktop-widgets/releases/latest) and download **`DesktopWidgets-Setup-<version>.exe`**.
+2. Run it. One-click install, **no admin rights needed**. A few seconds later the widgets are on your desktop
+   and the settings window opens next to them.
+3. A **Desktop Widgets** shortcut appears on the desktop and in the Start menu.
 
 | | |
 |---|---|
-| **Открыть настройку** | ярлык Desktop Widgets или значок в трее. Если виджеты уже запущены, ярлык просто покажет окно настройки |
-| **Автозапуск** | значок в трее → «Запускать вместе с Windows». При входе в систему появятся только виджеты, без окна настройки |
-| **Показать / скрыть** | <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>W</kbd> |
-| **Обновить** | скачайте и запустите установщик новой версии поверх старой — раскладка и настройки сохранятся |
-| **Удалить** | «Параметры → Приложения → Desktop Widgets». Настройки остаются в `%APPDATA%\desktop-widgets` |
+| **Open settings** | the Desktop Widgets shortcut or the tray icon. If the widgets are already running, the shortcut just shows the settings window |
+| **Start with Windows** | tray icon → "Start with Windows". At sign-in only the widgets appear, without the settings window |
+| **Show / hide** | <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>W</kbd> |
+| **Language** | English or Russian, following Windows by default. Change it in Appearance → Language or in the tray menu |
+| **Update** | download and run the new installer over the old one. Your layout and settings are kept |
+| **Uninstall** | Settings → Apps → Desktop Widgets. Settings stay in `%APPDATA%\desktop-widgets` |
 
-## Как это выглядит
+## What it looks like
 
-### Живые виджеты
+<a href="docs/media/demo-en.mp4"><img src="docs/images/en/demo.gif" alt="Click a widget for details; the accent follows the album art; widgets glide into place" width="800" /></a>
 
-Виджеты живут только на рабочем столе: под окнами программ, видны по <kbd>Win</kbd> + <kbd>D</kbd> и не мешают кликам по ярлыкам.
+<sub>▶ [Watch the video (mp4, 18 s)](docs/media/demo-en.mp4)</sub>
 
-<img src="docs/images/live.gif" alt="Часы, музыка и таймер помодоро обновляются в реальном времени" width="664" />
+### Click a widget for details
 
-### Темы в один клик
+**Weather** opens an hourly forecast with sunrise, sunset, humidity, wind and a 7-day forecast with rain chances.
+**System** opens live CPU, memory and network charts. Close the panel with ✕, <kbd>Esc</kbd>, or by clicking anywhere else.
 
-Тёмное, матовое и жидкое стекло, светлая тема, неон, минимализм, терминал — или свои цвета, прозрачность,
-скругление, шрифт и размер. Кнопка «Подобрать цвета под обои» сама возьмёт оттенки с ваших обоев.
+### The album art colors your widgets
 
-<img src="docs/images/themes.gif" alt="Переключение готовых тем" width="772" />
+Turn on **Appearance → Accent from album art**. While music plays, every widget's accent smoothly shifts
+to the main color of the current track's cover, in any player Windows knows about (Spotify, Yandex Music, a browser…).
 
-### Добавить виджет — два клика
+### Events: your own and from your calendars
 
-Найдите виджет в поиске, нажмите — он встанет в свободное место. Перетаскивайте мышью по сетке, меняйте размер
-и стиль каждого виджета отдельно. <kbd>Del</kbd> — удалить, <kbd>Ctrl</kbd> + <kbd>Z</kbd> — отменить.
+The **Events** widget shows what's coming up, with "in 25 min" countdowns and desktop notifications.
+- Add your own events in the widget settings: a birthday, a gym session, a deadline. They can repeat weekly, monthly or yearly.
+- Or connect **Google Calendar, Outlook, iCloud or Yandex Calendar** with their private iCal (ICS) link. Recurring meetings,
+  time zones and cancellations are handled. Calendars refresh every 15 minutes, and the last copy is kept for when you're offline.
+- Days with events get a dot in the **Calendar** widget.
 
-<img src="docs/images/add-widget.gif" alt="Поиск и добавление заметки" width="900" />
+<details>
+<summary>Where do I find the ICS link?</summary>
 
-### Окно настройки
+- **Google:** Calendar settings → your calendar → "Integrate calendar" → "Secret address in iCal format".
+- **Outlook:** Settings → Calendar → Shared calendars → "Publish a calendar" → ICS link.
+- **iCloud:** Calendar → Share → "Public calendar" → copy the link.
+- **Yandex:** Calendar settings → "Export" → iCal link.
 
-<img src="docs/images/editor.png" alt="Окно настройки виджетов" />
+The link is stored only on your computer.
+</details>
 
-## Виджеты
+### Smooth by default
 
-| | Виджет | Что показывает |
+Widgets glide to their new place when you change the layout and fade in when you add them. The glass blur follows along.
+Windows' "reduce animations" setting is respected.
+
+### One-click themes
+
+Dark, frosted and liquid glass, light, neon, minimal, terminal. Or pick your own colors, transparency,
+corner radius, font and size. "Match colors to wallpaper" takes the shades from your wallpaper.
+
+<img src="docs/images/en/themes.gif" alt="Switching built-in themes" width="772" />
+
+### Settings window
+
+Find a widget, click it, and it takes the next free spot. Drag widgets around the grid, and change the size and style of each one.
+<kbd>Del</kbd> deletes, <kbd>Ctrl</kbd> + <kbd>Z</kbd> undoes.
+
+<img src="docs/images/en/editor.png" alt="Settings window with the Events widget selected" />
+
+## Widgets
+
+| | Widget | What it shows |
 |---|---|---|
-| 🕒 | **Часы** | аналоговые или цифровые, плавная или «шагающая» секундная стрелка |
-| 🌍 | **Мировые часы** | время в нескольких городах с днём и ночью |
-| 📅 | **Календарь** | месяц с листанием |
-| ⏳ | **Обратный отсчёт** | сколько дней и часов осталось до события |
-| 🍅 | **Помодоро** | таймер работы и перерывов со звуком |
-| ✅ | **Напоминания** | список дел с уведомлением по времени |
-| 📝 | **Заметка** | стикер, текст редактируется прямо на рабочем столе |
-| 🚀 | **Быстрый запуск** | ярлыки программ, папок и сайтов с настоящими иконками |
-| 🎵 | **Сейчас играет** | трек, обложка и управление для любого плеера Windows (Spotify, Яндекс Музыка, браузер…) |
-| 🎚️ | **Визуализатор** | 8 стилей: столбики, пики, зеркальные, эквалайзер, горы, волна, сигнал, круг; 6 палитр и свечение |
-| 🖼️ | **Фото** | слайд-шоу из ваших фотографий |
-| ⛅ | **Погода** | сейчас и прогноз для любого города (Open-Meteo) |
-| 💱 | **Курсы валют** | официальные курсы ЦБ РФ с изменением за день |
-| 📊 | **Система** | процессор, память, диск, время без перезагрузки |
-| 📶 | **Сеть** | скорость загрузки и отдачи, пинг, Wi-Fi |
-| 🔋 | **Батареи** | заряд ноутбука и Bluetooth-устройств (наушники, мышь, геймпад) |
+| 🕒 | **Clock** | analog or digital, smooth or ticking second hand |
+| 🌍 | **World clock** | time in several cities, with day and night |
+| 📅 | **Calendar** | month view with dots on days that have events |
+| 🗓️ | **Events** | upcoming events: your own plus Google / Outlook / iCloud / Yandex calendars, with notifications |
+| ⏳ | **Countdown** | days and hours left until an event |
+| 🍅 | **Pomodoro** | focus and break timer with a sound |
+| ✅ | **Reminders** | to-do list with timed notifications |
+| 📝 | **Note** | sticky note you edit right on the desktop |
+| 🚀 | **Launcher** | shortcuts to apps, folders and sites with their real icons |
+| 🎵 | **Now playing** | track, cover and controls for any Windows player (Spotify, Yandex Music, browser…) |
+| 🎚️ | **Visualizer** | 8 styles: bars, peaks, mirror, equalizer, spectrum, wave, scope, circle; 6 palettes and glow |
+| 🖼️ | **Photos** | slideshow of your photos |
+| ⛅ | **Weather** | now and forecast for any city (Open-Meteo); click for hourly and 7-day forecast |
+| 💱 | **Exchange rates** | official Bank of Russia rates (RUB) with daily change |
+| 📊 | **System** | CPU, memory, disk, uptime; click for live charts |
+| 📶 | **Network** | download and upload speed, ping, Wi-Fi |
+| 🔋 | **Batteries** | laptop and Bluetooth devices (headphones, mouse, gamepad) |
 
-## Стекло и Wallpaper Engine
+## Glass and Wallpaper Engine
 
-- **Матовое стекло** — размытые обои под каждым виджетом.
-- **Liquid glass** — стекло с преломлением по краям.
-- **Живое стекло** — если у вас Wallpaper Engine (или любые другие анимированные обои), под стеклом видна сама анимация.
-  Снимается только рабочий стол, окна программ под стекло не попадают. Режим «Авто» включает его, когда запущен Wallpaper Engine;
-  переключатель — «Оформление → Живое стекло».
+- **Frosted glass**: your wallpaper, blurred under each widget.
+- **Liquid glass**: glass with refraction at the edges.
+- **Live glass**: with Wallpaper Engine (or any other animated wallpaper), the animation itself shows through the glass.
+  Only the desktop is captured, never app windows. "Auto" turns it on when Wallpaper Engine is running;
+  the switch is in Appearance → Live glass.
 
-## Для разработчиков
+## For developers
 
-Нужны Windows 10/11 и Node.js 20+.
+Requires Windows 10/11 and Node.js 20+.
 
 ```powershell
 npm install
-npm start          # запуск из исходников (или двойной клик по «Запустить виджеты.vbs»)
-npm run dist       # установщик → dist\DesktopWidgets-Setup-<версия>.exe
+npm start          # run from source
+npm run dist       # installer → dist\DesktopWidgets-Setup-<version>.exe
 ```
 
-- NSIS не понимает пути длиннее 260 символов — собирайте установщик из папки с коротким путём, например `C:\dev\desktop-widgets`.
-- Иконка приложения рисуется скриптом `build/make-icon.js`.
-- Картинки и GIF для этого README снимаются в демо-режиме без личных данных — см. [docs/capture.md](docs/capture.md).
+- NSIS can't handle paths longer than 260 characters, so build from a short path such as `C:\dev\desktop-widgets`.
+- The app icon is drawn by `build/make-icon.js`.
+- Screenshots, GIFs and the demo video are captured in a demo mode with no personal data. See [docs/capture.md](docs/capture.md).
+- UI text lives next to the code as `L('Русский', 'English')` pairs; the language comes from `config.lang` (`auto` / `ru` / `en`).
 
 <details>
-<summary>Как устроено</summary>
+<summary>How it works</summary>
 
-- `main.js` — главный процесс: окно виджетов на рабочем столе, окно настройки, трей, данные о системе.
-- `desktop.js` — встраивание окна в рабочий стол Windows через WinAPI (koffi).
-- `wallpaper.js` — поиск текущих обоев, в том числе Wallpaper Engine.
-- `helpers/*.ps1` — музыка (Windows Media Session), сеть, Bluetooth-батареи, иконки ярлыков.
-- `renderer/shared` — движок и все виджеты; `renderer/editor.*` — окно настройки.
-- Настройки — один файл `%APPDATA%\desktop-widgets\config.json`.
+- `main.js`: main process. Desktop widget window, settings window, tray, system data, calendar downloads.
+- `desktop.js`: embeds the window into the Windows desktop via WinAPI (koffi).
+- `wallpaper.js`: finds the current wallpaper, including Wallpaper Engine.
+- `helpers/*.ps1`: music (Windows Media Session), network, Bluetooth batteries, shortcut icons.
+- `renderer/shared`: the engine and all widgets; `renderer/editor.*`: the settings window.
+- Settings are a single file, `%APPDATA%\desktop-widgets\config.json`.
 
 </details>

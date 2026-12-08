@@ -1,8 +1,9 @@
 'use strict';
 /* Базовые виджеты: батареи, часы, погода, медиа, календарь, напоминания, фото, система.
-   Каждый mount(el, ctx) рисует в el и возвращает { destroy, update? }. */
+   Каждый mount(el, ctx) рисует в el и возвращает { destroy, update? }.
+   details(el, ctx) — необязательная панель подробностей, раскрывается по клику на рабочем столе. */
 (() => {
-  const { esc, fmtTime, bus } = W;
+  const { esc, fmtTime, bus, L } = W;
   const q = (el, s) => el.querySelector(s);
 
   W.ICONS = {
@@ -15,6 +16,28 @@
     plug: '<svg viewBox="0 0 24 24"><path d="M9 2v6M15 2v6M6 8h12v4a6 6 0 0 1-12 0zM12 18v4"/></svg>',
   };
 
+  // Площадной график на canvas: series = [{ data: [числа], color, fill }], max — верх шкалы, n — сколько точек влезает
+  W.spark = (cv, series, max, n) => {
+    const r = cv.getBoundingClientRect(), dpr = devicePixelRatio || 1;
+    if (!r.width) return;
+    cv.width = r.width * dpr; cv.height = r.height * dpr;
+    const g = cv.getContext('2d'); g.scale(dpr, dpr);
+    g.strokeStyle = 'rgba(127,127,127,.18)'; g.lineWidth = 1;
+    for (const k of [0.5]) { g.beginPath(); g.moveTo(0, Math.round(r.height * k) + 0.5); g.lineTo(r.width, Math.round(r.height * k) + 0.5); g.stroke(); }
+    for (const { data, color, fill } of series) {
+      if (!data.length) continue;
+      const x = (i) => ((n - data.length + i) / (n - 1)) * r.width, y = (v) => r.height - 1 - (Math.min(v, max) / max) * (r.height - 4);
+      g.beginPath(); data.forEach((v, i) => (i ? g.lineTo(x(i), y(v)) : g.moveTo(x(i), y(v))));
+      g.strokeStyle = color; g.lineWidth = 1.8; g.lineJoin = 'round'; g.stroke();
+      if (fill) {
+        g.lineTo(x(data.length - 1), r.height); g.lineTo(x(0), r.height); g.closePath();
+        const gr = g.createLinearGradient(0, 0, 0, r.height); gr.addColorStop(0, color); gr.addColorStop(1, 'transparent');
+        g.globalAlpha = 0.28; g.fillStyle = gr; g.fill(); g.globalAlpha = 1;
+      }
+    }
+  };
+  W.cssVar = (el, name, fb) => getComputedStyle(el).getPropertyValue(name).trim() || fb;
+
   /* ===================== БАТАРЕИ ===================== */
   const BOLT = '<span class="bolt"><svg viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg></span>';
   const guessIcon = (name) => {
@@ -26,15 +49,15 @@
     return 'bt';
   };
   W.define('batteries', {
-    name: 'Батареи', icon: '🔋', desc: 'Заряд ПК и Bluetooth-устройств',
+    name: L('Батареи', 'Batteries'), icon: '🔋', desc: L('Заряд ПК и Bluetooth-устройств', 'PC and Bluetooth device charge'),
     sizes: [[4, 2], [2, 2]],
     defaults: { showPc: true, max: 3 },
     options: [
-      { key: 'showPc', label: 'Показывать этот ПК', type: 'toggle' },
-      { key: 'max', label: 'Устройств Bluetooth', type: 'select', choices: [[1, '1'], [2, '2'], [3, '3'], [4, '4']] },
+      { key: 'showPc', label: L('Показывать этот ПК', 'Show this PC'), type: 'toggle' },
+      { key: 'max', label: L('Устройств Bluetooth', 'Bluetooth devices'), type: 'select', choices: [[1, '1'], [2, '2'], [3, '3'], [4, '4']] },
     ],
     mount(el, ctx) {
-      el.innerHTML = '<h3>Батареи</h3><div class="bat-row"></div>';
+      el.innerHTML = `<h3>${L('Батареи', 'Batteries')}</h3><div class="bat-row"></div>`;
       const row = q(el, '.bat-row');
       let pc = null, bt = null, bat = null;
       const color = (p) => (p <= 20 ? 'var(--warn)' : 'var(--accent)');
@@ -42,20 +65,20 @@
         <div class="ring" style="--p:${level};--c:${color(level)}">${W.ICONS[icon]}${charging ? BOLT : ''}</div>
         <div class="bat-name">${esc(name)}</div><div class="bat-pct">${level}%</div><div class="bat-sub">${esc(sub || '')}</div></div>`;
       const render = () => {
-        const o = ctx.options, out = [];
+        const o = ctx.options, out = [], me = L('Этот ПК', 'This PC');
         if (o.showPc && pc) {
           if (pc.charging && pc.level === 1 && pc.chargingTime === 0) {
-            out.push(`<div class="bat"><div class="ring" style="--p:100;--c:var(--ok)">${W.ICONS.plug}</div><div class="bat-name">Этот ПК</div><div class="bat-pct">Сеть</div><div class="bat-sub">от розетки</div></div>`);
+            out.push(`<div class="bat"><div class="ring" style="--p:100;--c:var(--ok)">${W.ICONS.plug}</div><div class="bat-name">${me}</div><div class="bat-pct">${L('Сеть', 'AC')}</div><div class="bat-sub">${L('от розетки', 'plugged in')}</div></div>`);
           } else {
-            let sub = pc.charging ? 'Заряжается' : '';
-            if (!pc.charging && isFinite(pc.dischargingTime)) sub = `≈ ${fmtTime(pc.dischargingTime).replace(/:\d\d$/, '')} ч`;
-            out.push(item({ icon: 'laptop', name: 'Этот ПК', level: Math.round(pc.level * 100), sub, charging: pc.charging }));
+            let sub = pc.charging ? L('Заряжается', 'Charging') : '';
+            if (!pc.charging && isFinite(pc.dischargingTime)) sub = `≈ ${fmtTime(pc.dischargingTime).replace(/:\d\d$/, '')} ${L('ч', 'h')}`;
+            out.push(item({ icon: 'laptop', name: me, level: Math.round(pc.level * 100), sub, charging: pc.charging }));
           }
         }
         const max = ctx.w <= 2 ? Math.min(+o.max, 3) : +o.max;
         (bt || []).slice(0, max).forEach((d) => out.push(item({ icon: guessIcon(d.name), name: d.name, level: d.level })));
-        if (bt === null) out.push('<div class="empty-hint">Ищу Bluetooth-устройства…</div>');
-        else if (!bt.length) out.push('<div class="empty-hint">Нет Bluetooth-устройств с батареей</div>');
+        if (bt === null) out.push(`<div class="empty-hint">${L('Ищу Bluetooth-устройства…', 'Looking for Bluetooth devices…')}</div>`);
+        else if (!bt.length) out.push(`<div class="empty-hint">${L('Нет Bluetooth-устройств с батареей', 'No Bluetooth devices with a battery')}</div>`);
         row.innerHTML = out.join('');
       };
       const onPc = () => render();
@@ -71,15 +94,15 @@
 
   /* ===================== ЧАСЫ ===================== */
   W.define('clock', {
-    name: 'Часы', icon: '🕒', desc: 'Аналоговые или цифровые',
+    name: L('Часы', 'Clock'), icon: '🕒', desc: L('Аналоговые или цифровые', 'Analog or digital'),
     sizes: [[2, 2], [3, 3], [4, 2]],
     defaults: { style: 'analog', seconds: true, sweep: 'smooth', h24: true, date: true },
     options: [
-      { key: 'style', label: 'Вид', type: 'select', choices: [['analog', 'Аналоговые'], ['minimal', 'Аналоговые без цифр'], ['digital', 'Цифровые']] },
-      { key: 'seconds', label: 'Секунды', type: 'toggle' },
-      { key: 'sweep', label: 'Секундная стрелка', type: 'select', choices: [['smooth', 'Плавная'], ['tick', 'По делениям']], when: (o) => o.style !== 'digital' && o.seconds },
-      { key: 'h24', label: '24-часовой формат', type: 'toggle', when: (o) => o.style === 'digital' },
-      { key: 'date', label: 'Дата', type: 'toggle', when: (o) => o.style === 'digital' },
+      { key: 'style', label: L('Вид', 'Style'), type: 'select', choices: [['analog', L('Аналоговые', 'Analog')], ['minimal', L('Аналоговые без цифр', 'Analog, no numbers')], ['digital', L('Цифровые', 'Digital')]] },
+      { key: 'seconds', label: L('Секунды', 'Seconds'), type: 'toggle' },
+      { key: 'sweep', label: L('Секундная стрелка', 'Second hand'), type: 'select', choices: [['smooth', L('Плавная', 'Smooth')], ['tick', L('По делениям', 'Ticking')]], when: (o) => o.style !== 'digital' && o.seconds },
+      { key: 'h24', label: L('24-часовой формат', '24-hour time'), type: 'toggle', when: (o) => o.style === 'digital' },
+      { key: 'date', label: L('Дата', 'Date'), type: 'toggle', when: (o) => o.style === 'digital' },
     ],
     mount(el, ctx) {
       const o = ctx.options;
@@ -93,7 +116,7 @@
           if (!o.h24) { suffix = h < 12 ? ' AM' : ' PM'; h = h % 12 || 12; }
           t.innerHTML = `${o.h24 ? String(h).padStart(2, '0') : h}:${String(n.getMinutes()).padStart(2, '0')}` +
             (o.seconds ? `<small>${String(n.getSeconds()).padStart(2, '0')}</small>` : '') + (suffix ? `<small>${suffix}</small>` : '');
-          d.textContent = o.date ? n.toLocaleDateString('ru', { weekday: 'long', day: 'numeric', month: 'long' }) : '';
+          d.textContent = o.date ? n.toLocaleDateString(W.locale, { weekday: 'long', day: 'numeric', month: 'long' }) : '';
         };
         tick(); timer = setInterval(tick, 1000);
       } else {
@@ -147,12 +170,12 @@
 
   /* ===================== ПОГОДА ===================== */
   const WMO = {
-    0: ['Ясно', 'sun'], 1: ['Преимущественно ясно', 'sun'], 2: ['Переменная облачность', 'partly'], 3: ['Пасмурно', 'cloud'],
-    45: ['Туман', 'fog'], 48: ['Изморозь', 'fog'], 51: ['Лёгкая морось', 'rain'], 53: ['Морось', 'rain'], 55: ['Сильная морось', 'rain'],
-    56: ['Ледяная морось', 'rain'], 57: ['Ледяная морось', 'rain'], 61: ['Небольшой дождь', 'rain'], 63: ['Дождь', 'rain'], 65: ['Ливень', 'rain'],
-    66: ['Ледяной дождь', 'rain'], 67: ['Ледяной дождь', 'rain'], 71: ['Небольшой снег', 'snow'], 73: ['Снег', 'snow'], 75: ['Сильный снег', 'snow'],
-    77: ['Снежная крупа', 'snow'], 80: ['Ливневый дождь', 'rain'], 81: ['Ливни', 'rain'], 82: ['Сильные ливни', 'rain'], 85: ['Снегопад', 'snow'],
-    86: ['Сильный снегопад', 'snow'], 95: ['Гроза', 'storm'], 96: ['Гроза с градом', 'storm'], 99: ['Гроза с градом', 'storm'],
+    0: [L('Ясно', 'Clear'), 'sun'], 1: [L('Преимущественно ясно', 'Mostly clear'), 'sun'], 2: [L('Переменная облачность', 'Partly cloudy'), 'partly'], 3: [L('Пасмурно', 'Overcast'), 'cloud'],
+    45: [L('Туман', 'Fog'), 'fog'], 48: [L('Изморозь', 'Rime fog'), 'fog'], 51: [L('Лёгкая морось', 'Light drizzle'), 'rain'], 53: [L('Морось', 'Drizzle'), 'rain'], 55: [L('Сильная морось', 'Heavy drizzle'), 'rain'],
+    56: [L('Ледяная морось', 'Freezing drizzle'), 'rain'], 57: [L('Ледяная морось', 'Freezing drizzle'), 'rain'], 61: [L('Небольшой дождь', 'Light rain'), 'rain'], 63: [L('Дождь', 'Rain'), 'rain'], 65: [L('Ливень', 'Heavy rain'), 'rain'],
+    66: [L('Ледяной дождь', 'Freezing rain'), 'rain'], 67: [L('Ледяной дождь', 'Freezing rain'), 'rain'], 71: [L('Небольшой снег', 'Light snow'), 'snow'], 73: [L('Снег', 'Snow'), 'snow'], 75: [L('Сильный снег', 'Heavy snow'), 'snow'],
+    77: [L('Снежная крупа', 'Snow grains'), 'snow'], 80: [L('Ливневый дождь', 'Rain showers'), 'rain'], 81: [L('Ливни', 'Showers'), 'rain'], 82: [L('Сильные ливни', 'Violent showers'), 'rain'], 85: [L('Снегопад', 'Snow showers'), 'snow'],
+    86: [L('Сильный снегопад', 'Heavy snow showers'), 'snow'], 95: [L('Гроза', 'Thunderstorm'), 'storm'], 96: [L('Гроза с градом', 'Thunderstorm with hail'), 'storm'], 99: [L('Гроза с градом', 'Thunderstorm with hail'), 'storm'],
   };
   W.weatherIcon = (kind, day = 1) => {
     const sun = '<g stroke="#f6c453" stroke-width="2.4" stroke-linecap="round"><path d="M22 6v4M22 34v4M6 22h4M34 22h4M10.7 10.7l2.8 2.8M30.5 30.5l2.8 2.8M10.7 33.3l2.8-2.8M30.5 13.5l2.8-2.8"/></g><circle cx="22" cy="22" r="7.5" fill="#f6c453"/>';
@@ -173,52 +196,91 @@
   async function getWeather(city, units) {
     const k = `${city.lat},${city.lon},${units}`, c = weatherCache.get(k);
     if (c && Date.now() - c.t < 10 * 60 * 1000) return c.d;
-    const u = `https://api.open-meteo.com/v1/forecast?latitude=${city.lat}&longitude=${city.lon}&current=temperature_2m,apparent_temperature,weather_code,is_day` +
-      `&daily=temperature_2m_max,temperature_2m_min,weather_code&timezone=auto&forecast_days=6${units === 'f' ? '&temperature_unit=fahrenheit' : ''}`;
+    const u = `https://api.open-meteo.com/v1/forecast?latitude=${city.lat}&longitude=${city.lon}` +
+      '&current=temperature_2m,apparent_temperature,weather_code,is_day,relative_humidity_2m,wind_speed_10m' +
+      '&hourly=temperature_2m,weather_code,is_day,precipitation_probability' +
+      '&daily=temperature_2m_max,temperature_2m_min,weather_code,precipitation_probability_max,sunrise,sunset' +
+      `&timezone=auto&forecast_days=8${units === 'f' ? '&temperature_unit=fahrenheit&wind_speed_unit=mph' : '&wind_speed_unit=ms'}`;
     const d = await (await fetch(u)).json();
     weatherCache.set(k, { t: Date.now(), d });
     return d;
   }
+  const deg = (s) => (Math.round(s) === 0 ? 0 : Math.round(s));
+  const dayName = (iso, style = 'short') => new Date(iso + 'T12:00').toLocaleDateString(W.locale, { weekday: style });
   W.define('weather', {
-    name: 'Погода', icon: '⛅', desc: 'Сейчас и прогноз (Open-Meteo)',
+    name: L('Погода', 'Weather'), icon: '⛅', desc: L('Сейчас и прогноз (Open-Meteo)', 'Now and forecast (Open-Meteo)'),
     sizes: [[2, 2], [4, 2]],
-    defaults: { city: { name: 'Москва', lat: 55.7558, lon: 37.6173 }, units: 'c' },
+    defaults: { city: { name: L('Москва', 'London'), lat: W.lang === 'en' ? 51.5072 : 55.7558, lon: W.lang === 'en' ? -0.1276 : 37.6173 }, units: 'c' },
     options: [
-      { key: 'city', label: 'Город', type: 'city' },
-      { key: 'units', label: 'Единицы', type: 'select', choices: [['c', '°C'], ['f', '°F']] },
+      { key: 'city', label: L('Город', 'City'), type: 'city' },
+      { key: 'units', label: L('Единицы', 'Units'), type: 'select', choices: [['c', '°C'], ['f', '°F']] },
     ],
     mount(el, ctx) {
       el.innerHTML = `<div class="w-now"><div class="w-city"></div><div class="w-main"><div class="w-temp">--°</div><div class="w-icon"></div></div>
-        <div class="w-desc">Загрузка…</div><div class="w-hl"></div><div class="w-feels"></div><div class="w-foot"></div></div><div class="w-fc"></div>`;
-      const r = (s) => (Math.round(s) === 0 ? 0 : Math.round(s));
+        <div class="w-desc">${L('Загрузка…', 'Loading…')}</div><div class="w-hl"></div><div class="w-feels"></div><div class="w-foot"></div></div><div class="w-fc"></div>`;
       const load = async () => {
         const o = ctx.options;
         q(el, '.w-city').textContent = o.city.name;
         try {
           const d = await getWeather(o.city, o.units), c = d.current, [desc, kind] = WMO[c.weather_code] || ['—', 'cloud'];
-          q(el, '.w-temp').textContent = `${r(c.temperature_2m)}°`;
+          q(el, '.w-temp').textContent = `${deg(c.temperature_2m)}°`;
           q(el, '.w-icon').innerHTML = W.weatherIcon(kind, c.is_day);
           q(el, '.w-desc').textContent = desc;
-          q(el, '.w-hl').textContent = `↑ ${r(d.daily.temperature_2m_max[0])}°   ↓ ${r(d.daily.temperature_2m_min[0])}°`;
-          q(el, '.w-feels').textContent = `Ощущается как ${r(c.apparent_temperature)}°`;
-          q(el, '.w-foot').textContent = 'Обновлено ' + new Date().toLocaleTimeString('ru', { hour: '2-digit', minute: '2-digit' });
+          q(el, '.w-hl').textContent = `↑ ${deg(d.daily.temperature_2m_max[0])}°   ↓ ${deg(d.daily.temperature_2m_min[0])}°`;
+          q(el, '.w-feels').textContent = `${L('Ощущается как', 'Feels like')} ${deg(c.apparent_temperature)}°`;
+          q(el, '.w-foot').textContent = L('Обновлено ', 'Updated ') + new Date().toLocaleTimeString(W.locale, { hour: '2-digit', minute: '2-digit' });
           q(el, '.w-fc').innerHTML = d.daily.time.slice(1, 6).map((t, i) => {
-            const day = new Date(t + 'T12:00').toLocaleDateString('ru', { weekday: 'short' });
             const k = (WMO[d.daily.weather_code[i + 1]] || [0, 'cloud'])[1];
-            return `<div class="fc-row"><span>${day}</span>${W.weatherIcon(k)}<div class="fc-t">${r(d.daily.temperature_2m_max[i + 1])}°<span>${r(d.daily.temperature_2m_min[i + 1])}°</span></div></div>`;
+            return `<div class="fc-row"><span>${dayName(t)}</span>${W.weatherIcon(k)}<div class="fc-t">${deg(d.daily.temperature_2m_max[i + 1])}°<span>${deg(d.daily.temperature_2m_min[i + 1])}°</span></div></div>`;
           }).join('');
         } catch {
-          q(el, '.w-desc').textContent = 'Нет сети'; q(el, '.w-foot').textContent = 'повтор через 15 мин';
+          q(el, '.w-desc').textContent = L('Нет сети', 'Offline'); q(el, '.w-foot').textContent = L('повтор через 15 мин', 'retry in 15 min');
         }
       };
       load();
       const t = setInterval(load, 15 * 60 * 1000);
       return { destroy: () => clearInterval(t) };
     },
+    // подробно: по часам на сутки и на неделю
+    detailsSize: [4, 4],
+    details(el, ctx) {
+      el.innerHTML = `<div class="empty-hint">${L('Загрузка…', 'Loading…')}</div>`;
+      const o = ctx.options;
+      getWeather(o.city, o.units).then((d) => {
+        const c = d.current, [desc, kind] = WMO[c.weather_code] || ['—', 'cloud'], dl = d.daily;
+        const hm = (iso) => iso.slice(11, 16);
+        const wind = o.units === 'f' ? L('миль/ч', 'mph') : L('м/с', 'm/s');
+        // по часам: от текущего часа на 24 часа вперёд
+        const from = Math.max(0, d.hourly.time.findIndex((t) => t.slice(0, 13) === c.time.slice(0, 13)));
+        const hours = d.hourly.time.slice(from, from + 24).map((t, i) => {
+          const k = from + i, p = d.hourly.precipitation_probability?.[k];
+          return `<div class="wh"><span>${i ? t.slice(11, 13) : L('Сейчас', 'Now')}</span>${W.weatherIcon((WMO[d.hourly.weather_code[k]] || [0, 'cloud'])[1], d.hourly.is_day[k])}
+            <b>${deg(d.hourly.temperature_2m[k])}°</b><i>${p >= 20 ? p + '%' : ''}</i></div>`;
+        }).join('');
+        // неделя: полоска диапазона температур на общей шкале, как в iOS
+        const days = dl.time.slice(0, 7), lo = Math.min(...dl.temperature_2m_min.slice(0, 7)), hi = Math.max(...dl.temperature_2m_max.slice(0, 7)), span = hi - lo || 1;
+        const rows = days.map((t, i) => {
+          const a = ((dl.temperature_2m_min[i] - lo) / span) * 100, b = ((dl.temperature_2m_max[i] - lo) / span) * 100, p = dl.precipitation_probability_max?.[i];
+          return `<div class="wdd"><span class="n">${i ? dayName(t) : L('Сегодня', 'Today')}</span><span class="ic">${W.weatherIcon((WMO[dl.weather_code[i]] || [0, 'cloud'])[1])}<i>${p >= 20 ? p + '%' : ''}</i></span>
+            <span class="lo">${deg(dl.temperature_2m_min[i])}°</span><span class="rng"><i style="left:${a}%;right:${100 - b}%"></i></span><span class="hi">${deg(dl.temperature_2m_max[i])}°</span></div>`;
+        }).join('');
+        el.innerHTML = `<div class="wd-head"><div class="wd-now"><div class="wd-city">${esc(o.city.name)}</div><div class="wd-temp">${deg(c.temperature_2m)}°</div>
+            <div class="wd-desc">${esc(desc)}</div><div class="wd-sub">${L('Ощущается как', 'Feels like')} ${deg(c.apparent_temperature)}°</div></div>
+          <div class="wd-icon">${W.weatherIcon(kind, c.is_day)}</div>
+          <div class="wd-facts"><div><span>${L('Влажность', 'Humidity')}</span><b>${c.relative_humidity_2m ?? '–'}%</b></div><div><span>${L('Ветер', 'Wind')}</span><b>${Math.round(c.wind_speed_10m ?? 0)} ${wind}</b></div>
+            <div><span>${L('Восход', 'Sunrise')}</span><b>${hm(dl.sunrise[0])}</b></div><div><span>${L('Закат', 'Sunset')}</span><b>${hm(dl.sunset[0])}</b></div></div></div>
+          <div class="wd-sec">${L('По часам', 'Hourly')}</div><div class="wd-hours">${hours}</div>
+          <div class="wd-sec">${L('7 дней', '7 days')}</div><div class="wd-days">${rows}</div>`;
+        // колесо мыши листает часы вбок
+        const hs = q(el, '.wd-hours');
+        hs.addEventListener('wheel', (e) => { hs.scrollLeft += e.deltaY; e.preventDefault(); }, { passive: false });
+      }).catch(() => { el.innerHTML = `<div class="empty-hint">${L('Нет сети — прогноз недоступен', 'Offline — forecast unavailable')}</div>`; });
+      return {};
+    },
   });
 
   /* ===================== МЕДИА ===================== */
-  const APP_NAMES = { msedge: 'Microsoft Edge', chrome: 'Google Chrome', firefox: 'Firefox', spotify: 'Spotify', yandex: 'Яндекс', browser: 'Яндекс Браузер', opera: 'Opera', vlc: 'VLC', telegram: 'Telegram', zunemusic: 'Медиаплеер', microsoft: 'Медиаплеер', discord: 'Discord' };
+  const APP_NAMES = { msedge: 'Microsoft Edge', chrome: 'Google Chrome', firefox: 'Firefox', spotify: 'Spotify', yandex: L('Яндекс', 'Yandex'), browser: L('Яндекс Браузер', 'Yandex Browser'), opera: 'Opera', vlc: 'VLC', telegram: 'Telegram', zunemusic: L('Медиаплеер', 'Media Player'), microsoft: L('Медиаплеер', 'Media Player'), discord: 'Discord' };
   const appName = (id) => {
     if (!id) return '';
     const base = id.split('!')[0].split('\\').pop().replace(/\.exe$/i, '').toLowerCase();
@@ -227,16 +289,17 @@
   };
   const PLAY = '<path d="M7 4v16l13-8z"/>', PAUSE = '<path d="M6 4h4v16H6zM14 4h4v16h-4z"/>';
   W.define('media', {
-    name: 'Сейчас играет', icon: '🎵', desc: 'Музыка и видео Windows, управление',
+    name: L('Сейчас играет', 'Now playing'), icon: '🎵', desc: L('Музыка и видео Windows, управление', 'Windows music and video, with controls'),
     sizes: [[4, 2], [2, 2]],
     defaults: { showApp: true },
-    options: [{ key: 'showApp', label: 'Показывать приложение', type: 'toggle' }],
+    options: [{ key: 'showApp', label: L('Показывать приложение', 'Show app name'), type: 'toggle' }],
     mount(el, ctx) {
+      const NONE = L('Ничего не играет', 'Nothing playing'), HINT = L('Включите музыку или видео', 'Play some music or a video');
       el.innerHTML = `<div class="m-top"><div class="m-cover"><svg viewBox="0 0 24 24"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg></div>
-        <div class="m-info"><div class="m-title">Ничего не играет</div><div class="m-artist">Включите музыку или видео</div><div class="m-app"></div>
-        <div class="m-ctrl"><button class="round-btn prev" title="Назад"><svg viewBox="0 0 24 24"><path d="M11 6 3 12l8 6zM21 6l-8 6 8 6z"/></svg></button>
-        <button class="round-btn play" title="Пауза/воспроизведение"><svg viewBox="0 0 24 24">${PLAY}</svg></button>
-        <button class="round-btn next" title="Вперёд"><svg viewBox="0 0 24 24"><path d="m13 6 8 6-8 6zM3 6l8 6-8 6z"/></svg></button></div></div></div>
+        <div class="m-info"><div class="m-title">${NONE}</div><div class="m-artist">${HINT}</div><div class="m-app"></div>
+        <div class="m-ctrl"><button class="round-btn prev" title="${L('Назад', 'Previous')}"><svg viewBox="0 0 24 24"><path d="M11 6 3 12l8 6zM21 6l-8 6 8 6z"/></svg></button>
+        <button class="round-btn play" title="${L('Пауза/воспроизведение', 'Play/pause')}"><svg viewBox="0 0 24 24">${PLAY}</svg></button>
+        <button class="round-btn next" title="${L('Вперёд', 'Next')}"><svg viewBox="0 0 24 24"><path d="m13 6 8 6-8 6zM3 6l8 6-8 6z"/></svg></button></div></div></div>
         <div class="m-bar"><div class="m-fill"></div></div><div class="m-times"><span class="m-pos">0:00</span><span class="m-left">-0:00</span></div>`;
       const card = ctx.card, cov = q(el, '.m-cover'), ico = q(el, '.play svg');
       let m = { active: false }, at = 0;
@@ -244,8 +307,8 @@
         if ('thumb' in d) { cov.style.backgroundImage = d.thumb ? `url("${d.thumb}")` : ''; cov.classList.toggle('has-img', !!d.thumb); }
         m = d; at = performance.now();
         card.classList.toggle('idle', !d.active);
-        q(el, '.m-title').textContent = d.active ? (d.title || 'Без названия') : 'Ничего не играет';
-        q(el, '.m-artist').textContent = d.active ? (d.artist || d.album || '') : 'Включите музыку или видео';
+        q(el, '.m-title').textContent = d.active ? (d.title || L('Без названия', 'Untitled')) : NONE;
+        q(el, '.m-artist').textContent = d.active ? (d.artist || d.album || '') : HINT;
         q(el, '.m-app').textContent = d.active && ctx.options.showApp ? appName(d.app) : '';
         ico.innerHTML = d.status === 'Playing' ? PAUSE : PLAY;
         if (!d.active) { cov.style.backgroundImage = ''; cov.classList.remove('has-img'); }
@@ -269,27 +332,31 @@
   });
 
   /* ===================== КАЛЕНДАРЬ ===================== */
+  // дни с событиями (из виджета «События»): точка под числом
   W.define('calendar', {
-    name: 'Календарь', icon: '📅', desc: 'Месяц с листанием',
+    name: L('Календарь', 'Calendar'), icon: '📅', desc: L('Месяц с листанием', 'Month view'),
     sizes: [[2, 2]],
-    defaults: { weekStart: 'mon' },
-    options: [{ key: 'weekStart', label: 'Неделя начинается с', type: 'select', choices: [['mon', 'Понедельника'], ['sun', 'Воскресенья']] }],
+    defaults: { weekStart: W.lang === 'en' ? 'sun' : 'mon' },
+    options: [{ key: 'weekStart', label: L('Неделя начинается с', 'Week starts on'), type: 'select', choices: [['mon', L('Понедельника', 'Monday')], ['sun', L('Воскресенья', 'Sunday')]] }],
     mount(el, ctx) {
-      el.innerHTML = '<div class="cal-head"><button class="cal-title" title="К сегодняшнему дню"></button><div class="cal-nav"><button class="p">‹</button><button class="n">›</button></div></div><div class="cal-grid"></div>';
+      el.innerHTML = `<div class="cal-head"><button class="cal-title" title="${L('К сегодняшнему дню', 'Go to today')}"></button><div class="cal-nav"><button class="p">‹</button><button class="n">›</button></div></div><div class="cal-grid"></div>`;
       let view = new Date(); view.setDate(1);
-      let lastDay = '';
+      let lastDay = '', marks = new Set();
       const render = () => {
         const today = new Date(), y = view.getFullYear(), mo = view.getMonth(), mon = ctx.options.weekStart !== 'sun';
         lastDay = today.toDateString();
-        q(el, '.cal-title').innerHTML = `<b>${view.toLocaleString('ru', { month: 'long' })}</b><span>${y}</span>`;
+        q(el, '.cal-title').innerHTML = `<b>${view.toLocaleString(W.locale, { month: 'long' })}</b><span>${y}</span>`;
         const start = mon ? (new Date(y, mo, 1).getDay() + 6) % 7 : new Date(y, mo, 1).getDay();
-        const names = mon ? ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'] : ['Вс', 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб'];
+        // названия дней недели из локали: 2024-01-01 — понедельник
+        const dow = (i) => new Date(2024, 0, 1 + i).toLocaleDateString(W.locale, { weekday: 'short' }).slice(0, 2).replace(/^./, (c) => c.toUpperCase());
+        const names = mon ? [0, 1, 2, 3, 4, 5, 6].map(dow) : [6, 0, 1, 2, 3, 4, 5].map(dow);
         let html = names.map((d) => `<div class="dow">${d}</div>`).join('');
         for (let i = 0; i < 42; i++) {
           const d = new Date(y, mo, 1 - start + i), cls = ['d'], wd = d.getDay();
           if (d.getMonth() !== mo) cls.push('out');
           if (wd === 0 || wd === 6) cls.push('we');
           if (d.toDateString() === today.toDateString()) cls.push('today');
+          if (marks.has(d.toDateString())) cls.push('ev');
           html += `<div class="${cls.join(' ')}"><span>${d.getDate()}</span></div>`;
         }
         q(el, '.cal-grid').innerHTML = html;
@@ -297,18 +364,19 @@
       q(el, '.p').onclick = () => { view.setMonth(view.getMonth() - 1); render(); };
       q(el, '.n').onclick = () => { view.setMonth(view.getMonth() + 1); render(); };
       q(el, '.cal-title').onclick = () => { view = new Date(); view.setDate(1); render(); };
+      const off = bus.on('event-days', (s) => { marks = s; render(); });
       render();
       const t = setInterval(() => { if (new Date().toDateString() !== lastDay) render(); }, 60000);
-      return { update: render, destroy: () => clearInterval(t) };
+      return { update: render, destroy: () => { clearInterval(t); off(); } };
     },
   });
 
   /* ===================== НАПОМИНАНИЯ ===================== */
   W.define('reminders', {
-    name: 'Напоминания', icon: '✅', desc: 'Список дел с уведомлением по времени',
+    name: L('Напоминания', 'Reminders'), icon: '✅', desc: L('Список дел с уведомлением по времени', 'To-do list with timed alerts'),
     sizes: [[2, 4], [2, 2], [4, 2], [4, 4]],
-    defaults: { title: 'Напоминания' },
-    options: [{ key: 'title', label: 'Заголовок', type: 'text' }],
+    defaults: { title: L('Напоминания', 'Reminders') },
+    options: [{ key: 'title', label: L('Заголовок', 'Title'), type: 'text' }],
     mount(el, ctx) {
       // список хранится локально (общий для рабочего стола и превью)
       const key = 'rem:' + ctx.id;
@@ -316,17 +384,17 @@
       const load = () => { try { return JSON.parse(localStorage.getItem(key)) || []; } catch { return []; } };
       let list = load();
       el.innerHTML = `<div class="r-head"><span class="r-label"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg><span class="r-t"></span></span><span class="r-count">0</span></div>
-        <div class="r-empty">Голова свободна — дел нет.</div><ul class="r-list"></ul>
-        <form class="r-form" hidden><input class="r-text" placeholder="Что сделать?" maxlength="120" autocomplete="off"><input class="r-time" type="time" title="Напомнить в"></form>
-        <button class="r-add" title="Добавить">+</button>`;
+        <div class="r-empty">${L('Голова свободна — дел нет.', 'All clear — nothing to do.')}</div><ul class="r-list"></ul>
+        <form class="r-form" hidden><input class="r-text" placeholder="${L('Что сделать?', 'What to do?')}" maxlength="120" autocomplete="off"><input class="r-time" type="time" title="${L('Напомнить в', 'Remind at')}"></form>
+        <button class="r-add" title="${L('Добавить', 'Add')}">+</button>`;
       const save = () => { localStorage.setItem(key, JSON.stringify(list)); render(); };
       const render = () => {
-        q(el, '.r-t').textContent = ctx.options.title || 'Напоминания';
+        q(el, '.r-t').textContent = ctx.options.title || L('Напоминания', 'Reminders');
         q(el, '.r-count').textContent = list.filter((r) => !r.done).length;
         q(el, '.r-empty').hidden = list.length > 0;
         const sorted = [...list].sort((a, b) => a.done - b.done || (a.time || '99').localeCompare(b.time || '99'));
-        q(el, '.r-list').innerHTML = sorted.map((r) => `<li data-id="${r.id}" class="${r.done ? 'done' : ''}"><button class="chk" title="Готово"></button>
-          <div class="txt">${esc(r.text)}${r.time ? `<span class="tm">⏰ ${r.time}</span>` : ''}</div><button class="del" title="Удалить">×</button></li>`).join('');
+        q(el, '.r-list').innerHTML = sorted.map((r) => `<li data-id="${r.id}" class="${r.done ? 'done' : ''}"><button class="chk" title="${L('Готово', 'Done')}"></button>
+          <div class="txt">${esc(r.text)}${r.time ? `<span class="tm">⏰ ${r.time}</span>` : ''}</div><button class="del" title="${L('Удалить', 'Delete')}">×</button></li>`).join('');
       };
       q(el, '.r-list').addEventListener('click', (e) => {
         const li = e.target.closest('li'); if (!li) return;
@@ -352,7 +420,7 @@
         const now = new Date(), hm = now.toTimeString().slice(0, 5), day = now.toDateString();
         let changed = false;
         list.forEach((r) => {
-          if (!r.done && r.time === hm && r.firedOn !== day) { r.firedOn = day; changed = true; new Notification(ctx.options.title || 'Напоминание', { body: r.text }); }
+          if (!r.done && r.time === hm && r.firedOn !== day) { r.firedOn = day; changed = true; new Notification(ctx.options.title || L('Напоминание', 'Reminder'), { body: r.text }); }
         });
         if (changed) localStorage.setItem(key, JSON.stringify(list));
       }, 15000);
@@ -363,20 +431,20 @@
 
   /* ===================== ФОТО ===================== */
   W.define('photos', {
-    name: 'Фото', icon: '🖼️', desc: 'Слайд-шоу из ваших фотографий',
+    name: L('Фото', 'Photos'), icon: '🖼️', desc: L('Слайд-шоу из ваших фотографий', 'Slideshow of your photos'),
     sizes: [[4, 2], [2, 2], [4, 4], [2, 4]],
     defaults: { photos: [], interval: 12, fit: 'cover' },
     options: [
-      { key: 'photos', label: 'Фотографии', type: 'photos' },
-      { key: 'interval', label: 'Смена каждые', type: 'select', choices: [[5, '5 сек'], [12, '12 сек'], [30, '30 сек'], [60, '1 мин'], [300, '5 мин']] },
-      { key: 'fit', label: 'Заполнение', type: 'select', choices: [['cover', 'Заполнить'], ['contain', 'Целиком']] },
+      { key: 'photos', label: L('Фотографии', 'Photos'), type: 'photos' },
+      { key: 'interval', label: L('Смена каждые', 'Change every'), type: 'select', choices: [[5, L('5 сек', '5 sec')], [12, L('12 сек', '12 sec')], [30, L('30 сек', '30 sec')], [60, L('1 мин', '1 min')], [300, L('5 мин', '5 min')]] },
+      { key: 'fit', label: L('Заполнение', 'Fit'), type: 'select', choices: [['cover', L('Заполнить', 'Fill')], ['contain', L('Целиком', 'Whole photo')]] },
     ],
     mount(el, ctx) {
       const o = ctx.options;
       el.style.setProperty('--fit', o.fit);
       if (!o.photos?.length) {
         el.innerHTML = `<div class="p-empty"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 17-5-5-9 8"/></svg>
-          <div>Ваши любимые моменты</div><button class="pill-btn">Выбрать фото</button></div>`;
+          <div>${L('Ваши любимые моменты', 'Your favourite moments')}</div><button class="pill-btn">${L('Выбрать фото', 'Choose photos')}</button></div>`;
         q(el, 'button').onclick = async () => { const r = await window.api.pickPhotos(); if (r?.length) ctx.save({ photos: r }); };
         return {};
       }
@@ -396,20 +464,29 @@
   });
 
   /* ===================== СИСТЕМА ===================== */
-  const GB = 1024 ** 3;
+  const GB = 1024 ** 3, GBs = L('ГБ', 'GB');
   const barColor = (p) => (p >= 90 ? 'var(--accent)' : p >= 70 ? 'var(--warn)' : 'var(--ok)');
+  const uptimeText = (up) => {
+    const d = Math.floor(up / 86400), h = Math.floor(up / 3600) % 24, m = Math.floor(up / 60) % 60;
+    return `${d ? d + L(' д ', 'd ') : ''}${h}${L(' ч ', 'h ')}${m}${L(' мин', 'm')}`;
+  };
+  const fmtRate = (bps) => {
+    const u = L(['Б/с', 'КБ/с', 'МБ/с', 'ГБ/с'], ['B/s', 'KB/s', 'MB/s', 'GB/s']);
+    let v = bps, i = 0; while (v >= 1000 && i < 3) { v /= 1024; i++; }
+    return `${v >= 100 || i === 0 ? v.toFixed(0) : v.toFixed(1)} ${u[i]}`;
+  };
   W.define('system', {
-    name: 'Система', icon: '📊', desc: 'Процессор, память, диск',
+    name: L('Система', 'System'), icon: '📊', desc: L('Процессор, память, диск', 'CPU, memory, disk'),
     sizes: [[2, 2], [4, 2]],
     defaults: { style: 'bars' },
-    options: [{ key: 'style', label: 'Вид', type: 'select', choices: [['bars', 'Полоски'], ['rings', 'Кольца']] }],
+    options: [{ key: 'style', label: L('Вид', 'Style'), type: 'select', choices: [['bars', L('Полоски', 'Bars')], ['rings', L('Кольца', 'Rings')]] }],
     mount(el, ctx) {
-      const rings = ctx.options.style === 'rings';
+      const rings = ctx.options.style === 'rings', T = L('Система', 'System'), MEM = L('Память', 'Memory');
       el.innerHTML = rings
-        ? '<h3>Система</h3><div class="s-rings">' + ['cpu', 'mem', 'disk'].map((k) => `<div class="s-ring"><div class="rg ${k}"><b>–</b></div>${{ cpu: 'CPU', mem: 'Память', disk: 'Диск' }[k]}</div>`).join('') + '</div><div class="s-foot"></div>'
-        : `<h3>Система</h3><div class="s-row"><span>CPU</span><b class="v-cpu">–</b></div><div class="s-bar"><i class="b-cpu"></i></div>
-           <div class="s-row"><span>Память</span><b class="v-mem">–</b></div><div class="s-bar"><i class="b-mem"></i></div>
-           <div class="s-row"><span>Диск C:</span><b class="v-disk">–</b></div><div class="s-bar"><i class="b-disk"></i></div><div class="s-foot"></div>`;
+        ? `<h3>${T}</h3><div class="s-rings">` + ['cpu', 'mem', 'disk'].map((k) => `<div class="s-ring"><div class="rg ${k}"><b>–</b></div>${{ cpu: 'CPU', mem: MEM, disk: L('Диск', 'Disk') }[k]}</div>`).join('') + '</div><div class="s-foot"></div>'
+        : `<h3>${T}</h3><div class="s-row"><span>CPU</span><b class="v-cpu">–</b></div><div class="s-bar"><i class="b-cpu"></i></div>
+           <div class="s-row"><span>${MEM}</span><b class="v-mem">–</b></div><div class="s-bar"><i class="b-mem"></i></div>
+           <div class="s-row"><span>${L('Диск C:', 'Disk C:')}</span><b class="v-disk">–</b></div><div class="s-bar"><i class="b-disk"></i></div><div class="s-foot"></div>`;
       const set = (k, p, label) => {
         if (rings) { const r = q(el, '.rg.' + k); r.style.setProperty('--p', p); r.style.setProperty('--c', barColor(p)); r.querySelector('b').textContent = p + '%'; }
         else { const b = q(el, '.b-' + k); b.style.width = p + '%'; b.style.background = barColor(p); q(el, '.v-' + k).textContent = label; }
@@ -417,12 +494,37 @@
       const off = bus.on('sys', (s) => {
         set('cpu', s.cpu, s.cpu + '%');
         const used = s.mem.total - s.mem.free;
-        set('mem', Math.round((used / s.mem.total) * 100), `${(used / GB).toFixed(1)} / ${(s.mem.total / GB).toFixed(0)} ГБ`);
-        if (s.disk) set('disk', Math.round(((s.disk.total - s.disk.free) / s.disk.total) * 100), `свободно ${(s.disk.free / GB).toFixed(0)} ГБ`);
-        const up = s.uptime, d = Math.floor(up / 86400), h = Math.floor(up / 3600) % 24, m = Math.floor(up / 60) % 60;
-        q(el, '.s-foot').textContent = `Без перезагрузки: ${d ? d + ' д ' : ''}${h} ч ${m} мин`;
+        set('mem', Math.round((used / s.mem.total) * 100), `${(used / GB).toFixed(1)} / ${(s.mem.total / GB).toFixed(0)} ${GBs}`);
+        if (s.disk) set('disk', Math.round(((s.disk.total - s.disk.free) / s.disk.total) * 100), `${L('свободно', 'free')} ${(s.disk.free / GB).toFixed(0)} ${GBs}`);
+        q(el, '.s-foot').textContent = `${L('Без перезагрузки', 'Uptime')}: ${uptimeText(s.uptime)}`;
       });
       return { destroy: off };
+    },
+    // подробно: графики процессора и памяти за 3 минуты, сеть за минуту
+    detailsSize: [4, 3],
+    details(el, ctx) {
+      el.innerHTML = `<div class="sd-head"><h3>${L('Система', 'System')}</h3><span class="sd-cpu"></span></div>
+        <div class="sd-chart"><div class="sd-t"><span>${L('Процессор', 'CPU')} <small>${L('3 мин', '3 min')}</small></span><b class="v-c">–</b></div><canvas class="c-c"></canvas></div>
+        <div class="sd-chart"><div class="sd-t"><span>${L('Память', 'Memory')} <small>${L('3 мин', '3 min')}</small></span><b class="v-m">–</b></div><canvas class="c-m"></canvas></div>
+        <div class="sd-chart"><div class="sd-t"><span>${L('Сеть', 'Network')} <small>${L('1 мин', '1 min')}</small></span><b class="v-n">–</b></div><canvas class="c-n"></canvas></div>
+        <div class="sd-foot"><span class="sd-disk"></span><span class="sd-up"></span></div>`;
+      const acc = () => W.cssVar(ctx.card, '--accent', '#6e7bff'), ok = '#5cc98a';
+      const offS = bus.on('sys', (s) => {
+        const h = s.hist || [];
+        q(el, '.v-c').textContent = s.cpu + '%';
+        q(el, '.v-m').textContent = `${((s.mem.total - s.mem.free) / GB).toFixed(1)} / ${(s.mem.total / GB).toFixed(0)} ${GBs}`;
+        q(el, '.sd-cpu').textContent = s.model ? `${s.model} · ${s.cores} ${L('потоков', 'threads')}` : '';
+        W.spark(q(el, '.c-c'), [{ data: h.map((p) => p.c), color: acc(), fill: true }], 100, 90);
+        W.spark(q(el, '.c-m'), [{ data: h.map((p) => p.m), color: ok, fill: true }], 100, 90);
+        if (s.disk) q(el, '.sd-disk').textContent = `${L('Диск C:', 'Disk C:')} ${L('свободно', 'free')} ${(s.disk.free / GB).toFixed(0)} ${L('из', 'of')} ${(s.disk.total / GB).toFixed(0)} ${GBs}`;
+        q(el, '.sd-up').textContent = `${L('Без перезагрузки', 'Uptime')} ${uptimeText(s.uptime)}`;
+      });
+      const offN = bus.on('net', (n) => {
+        const h = n.history || [], max = Math.max(64 * 1024, ...h.map((p) => Math.max(p.d, p.u)));
+        q(el, '.v-n').textContent = `↓ ${fmtRate(n.down)}  ↑ ${fmtRate(n.up)}`;
+        W.spark(q(el, '.c-n'), [{ data: h.map((p) => p.d), color: acc(), fill: true }, { data: h.map((p) => p.u), color: ok, fill: false }], max, 60);
+      });
+      return { destroy() { offS(); offN(); } };
     },
   });
 })();

@@ -16,5 +16,6 @@
   window.api.on('config', (c) => { cfg = c; engine.render(cfg); });
   window.api.on('wallpaper', (w) => engine.setWallpaper(w));
   engine.setWallpaper(await window.api.getWallpaper());
+  window.__desk = { engine, get cfg() { return cfg; } }; // для съёмки демо
   engine.render(cfg);
 })();

@@ -9,6 +9,7 @@
     weather: ['#0a84ff', '<path d="M7 19a4.5 4.5 0 0 1-.6-8.96 6 6 0 0 1 11.3-.94A4.5 4.5 0 0 1 17 19Z"/>'],
     media: ['#ff375f', '<path d="M9 18V5.5l11-2V16"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>'],
     calendar: ['#ff453a', '<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/>'],
+    events: ['#5e5ce6', '<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4M7.5 14h5M7.5 17.5h8"/>'],
     reminders: ['#ff9f0a', '<circle cx="12" cy="12" r="9"/><path d="m8 12.4 2.7 2.7L16 9.6"/>'],
     photos: ['#bf5af2', '<rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="2"/><path d="m21 16-5-5-9 9"/>'],
     system: ['#32ade6', '<path d="M3 12h4l3-8 4 16 3-8h4"/>'],

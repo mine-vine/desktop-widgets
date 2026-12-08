@@ -15,19 +15,19 @@
       <b>Desktop Widgets</b>
     </div>
     <div class="appbar-right">
-      <span class="live" title="Изменения сразу появляются на рабочем столе"><i></i>На рабочем столе</span>
+      <span class="live" title="Изменения сразу появляются на рабочем столе" data-en-title="Changes show up on the desktop right away"><i></i><span data-en="On the desktop">На рабочем столе</span></span>
       <span class="vsep"></span>
-      <button class="btn ghost icon" id="undo" title="Отменить (Ctrl+Z)"></button>
-      <button class="btn ghost" id="reset" title="Вернуть набор и тему по умолчанию"></button>
+      <button class="btn ghost icon" id="undo" title="Отменить (Ctrl+Z)" data-en-title="Undo (Ctrl+Z)"></button>
+      <button class="btn ghost" id="reset" title="Вернуть набор и тему по умолчанию" data-en-title="Restore the default widgets and theme"></button>
     </div>
   </header>
 
   <aside class="left">
     <div class="side-head">
-      <nav class="tabs"><button data-tab="add" class="on">Виджеты</button><button data-tab="theme">Оформление</button></nav>
+      <nav class="tabs"><button data-tab="add" class="on" data-en="Widgets">Виджеты</button><button data-tab="theme" data-en="Appearance">Оформление</button></nav>
     </div>
     <section class="tab" id="tab-add">
-      <label class="search"><span id="search-ic"></span><input id="search" placeholder="Поиск виджетов" spellcheck="false" /></label>
+      <label class="search"><span id="search-ic"></span><input id="search" placeholder="Поиск виджетов" data-en-ph="Search widgets" spellcheck="false" /></label>
       <div class="gallery" id="gallery"></div>
     </section>
     <section class="tab" id="tab-theme" hidden><div id="theme-panel"></div></section>
@@ -43,7 +43,7 @@
       </div>
     </div>
     <div class="dock">
-      <div class="hint" id="hint"><span>Перетаскивайте виджеты мышью</span><span><kbd>Del</kbd> удалить</span><span><kbd>Ctrl</kbd><kbd>Z</kbd> отменить</span></div>
+      <div class="hint" id="hint"><span data-en="Drag widgets with the mouse">Перетаскивайте виджеты мышью</span><span><kbd>Del</kbd> <span data-en="delete">удалить</span></span><span><kbd>Ctrl</kbd><kbd>Z</kbd> <span data-en="undo">отменить</span></span></div>
       <span class="vsep"></span>
       <div class="stats" id="status"></div>
     </div>
@@ -55,6 +55,7 @@
   <script src="shared/core.js"></script>
   <script src="shared/widgets-core.js"></script>
   <script src="shared/widgets-extra.js"></script>
+  <script src="shared/widgets-events.js"></script>
   <script src="editor-icons.js"></script>
   <script src="editor.js"></script>
 </body>

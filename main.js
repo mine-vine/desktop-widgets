@@ -15,6 +15,8 @@ const desktop = require('./desktop');
 // (WIDGETS_DEMO_DIR — отдельная папка для съёмки картинок в README, см. docs/capture.md)
 const DEMO = process.env.WIDGETS_DEMO_DIR || '';
 app.setPath('userData', DEMO || path.join(app.getPath('appData'), 'desktop-widgets'));
+// при съёмке окно может быть закрыто другими окнами — Chromium тогда перестаёт его перерисовывать
+if (DEMO) app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
 if (!app.requestSingleInstanceLock()) { app.quit(); process.exit(0); }
 
 const PRELOAD = path.join(__dirname, 'preload.js');
@@ -37,7 +39,26 @@ const saveConfig = () => {
   saveTimer = setTimeout(() => fs.writeFile(configFile, JSON.stringify(config, null, 2), () => {}), 300);
 };
 ipcMain.handle('config:get', () => config);
-ipcMain.on('config:set', (e, cfg) => { config = cfg; saveConfig(); broadcast('config', cfg, e.sender); });
+ipcMain.on('config:set', (e, cfg) => {
+  const was = lang();
+  config = cfg; saveConfig(); broadcast('config', cfg, e.sender);
+  if (lang() !== was) applyLang();
+});
+
+// ================= язык =================
+// config.lang: 'auto' (как в Windows) | 'ru' | 'en'. Окна читают язык при загрузке — при смене перезагружаем их.
+function lang() {
+  const l = config?.lang;
+  if (l === 'ru' || l === 'en') return l;
+  return /^(ru|be|uk|kk)/i.test(app.getPreferredSystemLanguages?.()[0] || app.getLocale()) ? 'ru' : 'en';
+}
+const T = (ru, en) => (lang() === 'en' ? en : ru);
+ipcMain.on('lang:get', (e) => { e.returnValue = lang(); });
+function applyLang() {
+  desk?.reload();
+  editor?.reload();
+  if (tray) { buildMenu(); tray.setToolTip('Desktop Widgets'); }
+}
 
 // ================= окно на рабочем столе =================
 function createDesk() {
@@ -136,13 +157,23 @@ function debugSnapshot(win, envName) {
   if (!out) return;
   setTimeout(async () => {
     const js = process.env[envName.replace('SNAPSHOT', 'EVAL')];
-    if (js) await win.webContents.executeJavaScript(js).catch((e) => console.error(e));
+    // WIDGETS_RECORD: видео вместо снимков (docs/capture/record.js); сценарий запускается вместе с записью
+    if (process.env.WIDGETS_RECORD) {
+      const rec = require('./docs/capture/record.js')(win);
+      if (js) setTimeout(() => win.webContents.executeJavaScript(js).catch((e) => console.error('eval failed', e)), 300);
+      await rec;
+      fs.writeFileSync(process.env.WIDGETS_RECORD + '.done', '');
+      return;
+    }
+    if (js) await win.webContents.executeJavaScript(js).then((r) => console.log('eval ok', envName, r), (e) => console.error('eval failed', envName, e));
+    win.webContents.invalidate();
     await new Promise((r) => setTimeout(r, 1200));
     // WIDGETS_FRAMES = N: серия кадров (out-000.png, out-001.png…) раз в WIDGETS_FRAME_MS — для GIF в README
     const frames = Number(process.env.WIDGETS_FRAMES || 1), every = Number(process.env.WIDGETS_FRAME_MS || 100);
     for (let i = 0; i < frames; i++) {
       const t = Date.now();
       const file = frames > 1 ? out.replace(/.png$/i, '-' + String(i).padStart(3, '0') + '.png') : out;
+      win.webContents.invalidate();
       let img = await win.webContents.capturePage();
       // WIDGETS_FRAME_WIDTH: уменьшить кадр до сохранения — так серия снимается заметно быстрее
       if (process.env.WIDGETS_FRAME_WIDTH) img = img.resize({ width: Number(process.env.WIDGETS_FRAME_WIDTH), quality: 'good' });
@@ -179,15 +210,21 @@ function trayIcon() {
 const loginArgs = () => (app.isPackaged ? { args: [AUTOSTART] } : { path: process.execPath, args: [path.resolve(__dirname), AUTOSTART] });
 function buildMenu() {
   tray.setContextMenu(Menu.buildFromTemplate([
-    { label: 'Настроить виджеты…', click: openEditor },
-    { label: 'Показать / скрыть  (Ctrl+Alt+W)', click: toggleDesk },
+    { label: T('Настроить виджеты…', 'Customize widgets…'), click: openEditor },
+    { label: T('Показать / скрыть  (Ctrl+Alt+W)', 'Show / hide  (Ctrl+Alt+W)'), click: toggleDesk },
     { type: 'separator' },
     {
-      label: 'Запускать вместе с Windows', type: 'checkbox', checked: app.getLoginItemSettings(loginArgs()).openAtLogin,
+      label: T('Запускать вместе с Windows', 'Start with Windows'), type: 'checkbox', checked: app.getLoginItemSettings(loginArgs()).openAtLogin,
       click: (i) => app.setLoginItemSettings({ openAtLogin: i.checked, ...loginArgs() }),
     },
-    { label: 'Перезагрузить виджеты', click: () => desk?.reload() },
-    { label: 'Выход', click: () => app.quit() },
+    {
+      label: T('Язык', 'Language'), submenu: [['auto', T('Как в Windows', 'Same as Windows')], ['ru', 'Русский'], ['en', 'English']].map(([v, label]) => ({
+        label, type: 'radio', checked: (config?.lang || 'auto') === v,
+        click: () => { const was = lang(); config = { ...config, lang: v }; saveConfig(); broadcast('config', config); if (lang() !== was) applyLang(); else buildMenu(); },
+      })),
+    },
+    { label: T('Перезагрузить виджеты', 'Reload widgets'), click: () => desk?.reload() },
+    { label: T('Выход', 'Quit'), click: () => app.quit() },
   ]));
 }
 
@@ -203,20 +240,31 @@ function startMedia() {
   });
   mediaProc.on('exit', () => { mediaProc = null; if (!app.isQuitting) setTimeout(startMedia, 3000); });
 }
-// демо-режим: выдуманный трек с обложкой из папки демо, позиция идёт сама
+// демо-режим: выдуманные треки с обложками из папки демо (cover.png, cover2.png…), позиция идёт сама.
+// «Следующий трек» (кнопка виджета или WIDGETS_DEMO_TRACK_MS) меняет трек — видно, как акцент следует за обложкой.
+let demoNext = null;
 function demoMedia() {
-  let cover = null;
-  try { cover = 'data:image/png;base64,' + fs.readFileSync(path.join(DEMO, 'cover.png')).toString('base64'); } catch {}
-  const t0 = Date.now() - 83000;
-  const tick = () => {
-    lastThumb = cover;
-    lastMedia = { active: true, title: 'Northern Lights', artist: 'Aurora Waves', album: 'Demo', app: 'Spotify.exe', status: 'Playing', pos: ((Date.now() - t0) / 1000) % 214, dur: 214, key: 'demo', thumb: cover };
+  const tracks = [['Northern Lights', 'Aurora Waves', 'cover.png'], ['Deep Blue', 'Tidal Echo', 'cover2.png'], ['Evergreen', 'Forest Avenue', 'cover3.png']]
+    .map(([title, artist, f]) => { try { return { title, artist, thumb: 'data:image/png;base64,' + fs.readFileSync(path.join(DEMO, f)).toString('base64') }; } catch { return null; } })
+    .filter(Boolean);
+  if (!tracks.length) tracks.push({ title: 'Northern Lights', artist: 'Aurora Waves', thumb: null });
+  let i = 0, t0 = Date.now() - 83000;
+  const tick = (changed) => {
+    const t = tracks[i % tracks.length];
+    lastThumb = t.thumb;
+    lastMedia = { active: true, title: t.title, artist: t.artist, album: 'Demo', app: 'Spotify.exe', status: 'Playing', pos: ((Date.now() - t0) / 1000) % 214, dur: 214, key: 'demo' + i };
+    if (changed) lastMedia.thumb = t.thumb;
     broadcast('media', lastMedia);
   };
-  tick(); setInterval(tick, 5000);
+  demoNext = (d = 1) => { i = (i + d + tracks.length) % tracks.length; t0 = Date.now(); tick(true); };
+  tick(true); setInterval(() => tick(false), 5000);
+  if (process.env.WIDGETS_DEMO_TRACK_MS) setInterval(() => demoNext(), Number(process.env.WIDGETS_DEMO_TRACK_MS));
 }
 ipcMain.handle('media:get', () => ({ ...lastMedia, thumb: lastThumb }));
-ipcMain.on('media:cmd', (_e, cmd) => { if (mediaProc && ['toggle', 'next', 'prev'].includes(cmd)) mediaProc.stdin.write(cmd + '\n'); });
+ipcMain.on('media:cmd', (_e, cmd) => {
+  if (demoNext && (cmd === 'next' || cmd === 'prev')) return demoNext(cmd === 'next' ? 1 : -1);
+  if (mediaProc && ['toggle', 'next', 'prev'].includes(cmd)) mediaProc.stdin.write(cmd + '\n');
+});
 
 function lineReader(proc, onJson) {
   let acc = '';
@@ -252,7 +300,9 @@ function pollBt() {
 ipcMain.handle('bt:get', () => btCache);
 
 // ================= нагрузка системы (раз в 2 с всем окнам) =================
-let prevCpu = os.cpus(), lastSys = null;
+// hist — последние 3 минуты (CPU и память в %) для графиков в подробностях виджета «Система»
+let prevCpu = os.cpus(), lastSys = null, sysHist = [];
+const cpuInfo = { model: (os.cpus()[0]?.model || '').replace(/\s+/g, ' ').replace(/\((R|TM)\)/gi, '').trim(), cores: os.cpus().length };
 function pollSys() {
   const cur = os.cpus();
   let idle = 0, total = 0;
@@ -263,7 +313,9 @@ function pollSys() {
   prevCpu = cur;
   let disk = null;
   try { const s = fs.statfsSync((process.env.SystemDrive || 'C:') + '\\'); disk = { total: s.blocks * s.bsize, free: s.bavail * s.bsize }; } catch {}
-  lastSys = { cpu: total ? Math.round(100 * (1 - idle / total)) : 0, mem: { total: os.totalmem(), free: os.freemem() }, disk, uptime: os.uptime() };
+  const cpu = total ? Math.round(100 * (1 - idle / total)) : 0, mem = { total: os.totalmem(), free: os.freemem() };
+  sysHist = [...sysHist, { c: cpu, m: Math.round((1 - mem.free / mem.total) * 100) }].slice(-90);
+  lastSys = { cpu, mem, disk, uptime: os.uptime(), hist: sysHist, ...cpuInfo };
   broadcast('sys', lastSys);
 }
 ipcMain.handle('sys:get', () => lastSys);
@@ -329,8 +381,8 @@ setInterval(() => {
 // ================= разное =================
 ipcMain.handle('photos:pick', async (e) => {
   const r = await dialog.showOpenDialog(BrowserWindow.fromWebContents(e.sender), {
-    title: 'Выберите фотографии', properties: ['openFile', 'multiSelections'],
-    filters: [{ name: 'Изображения', extensions: ['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'avif'] }],
+    title: T('Выберите фотографии', 'Choose photos'), properties: ['openFile', 'multiSelections'],
+    filters: [{ name: T('Изображения', 'Images'), extensions: ['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'avif'] }],
   });
   return r.canceled ? null : r.filePaths.map((p) => pathToFileURL(p).href);
 });
@@ -338,9 +390,9 @@ ipcMain.handle('photos:pick', async (e) => {
 // Быстрый запуск: выбрать программу/файл/папку → имя + иконка
 ipcMain.handle('launcher:pick', async (e, kind) => {
   const r = await dialog.showOpenDialog(BrowserWindow.fromWebContents(e.sender), {
-    title: kind === 'folder' ? 'Выберите папку' : 'Выберите программу или файл',
+    title: kind === 'folder' ? T('Выберите папку', 'Choose a folder') : T('Выберите программу или файл', 'Choose an app or file'),
     properties: [kind === 'folder' ? 'openDirectory' : 'openFile'],
-    filters: kind === 'folder' ? [] : [{ name: 'Программы и ярлыки', extensions: ['exe', 'lnk', 'url', 'bat', 'cmd'] }, { name: 'Все файлы', extensions: ['*'] }],
+    filters: kind === 'folder' ? [] : [{ name: T('Программы и ярлыки', 'Apps and shortcuts'), extensions: ['exe', 'lnk', 'url', 'bat', 'cmd'] }, { name: T('Все файлы', 'All files'), extensions: ['*'] }],
   });
   if (r.canceled) return null;
   const p = r.filePaths[0];
@@ -382,6 +434,16 @@ ipcMain.handle('fetch:json', async (_e, url) => {
   if (u.protocol !== 'https:' || !FETCH_ALLOW.includes(u.host)) throw new Error('host not allowed');
   const r = await net.fetch(url);
   return r.json();
+});
+// Календарь по ICS-ссылке (адрес вводит сам пользователь; webcal:// = https://). Только текст, до 8 МБ.
+ipcMain.handle('fetch:text', async (_e, url) => {
+  const u = new URL(String(url).trim().replace(/^webcal:\/\//i, 'https://'));
+  if (u.protocol !== 'https:' && u.protocol !== 'http:') throw new Error('bad url');
+  const r = await net.fetch(u.href, { signal: AbortSignal.timeout(20000) });
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  const text = await r.text();
+  if (text.length > 8e6 || !/BEGIN:VCALENDAR/.test(text.slice(0, 2000))) throw new Error('not a calendar');
+  return text;
 });
 
 // ================= старт =================

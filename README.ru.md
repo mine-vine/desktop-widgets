@@ -7,7 +7,7 @@
 **Красивые виджеты прямо на рабочем столе Windows** — часы, погода, музыка, календарь, события, заметки и ещё 11 штук.
 Матовое и жидкое стекло, темы в один клик и живые обои Wallpaper Engine под стеклом.
 
-[![Скачать для Windows](https://img.shields.io/badge/Скачать_для_Windows-v1.3.0-6e7bff?style=for-the-badge&logo=windows11&logoColor=white)](https://github.com/mine-vine/desktop-widgets/releases/latest)
+[![Скачать для Windows](https://img.shields.io/badge/Скачать_для_Windows-v1.4.0-6e7bff?style=for-the-badge&logo=windows11&logoColor=white)](https://github.com/mine-vine/desktop-widgets/releases/latest)
 
 ![Windows 10/11](https://img.shields.io/badge/Windows-10%20%7C%2011-0a84ff?logo=windows11&logoColor=white)
 ![Electron](https://img.shields.io/badge/Electron-45-47848f?logo=electron&logoColor=white)

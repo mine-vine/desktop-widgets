@@ -7,7 +7,7 @@
 **Beautiful widgets right on your Windows desktop**: clock, weather, music, calendar, events, notes and 11 more.
 Frosted and liquid glass, one-click themes, and live Wallpaper Engine wallpapers showing through the glass.
 
-[![Download for Windows](https://img.shields.io/badge/Download_for_Windows-v1.3.0-6e7bff?style=for-the-badge&logo=windows11&logoColor=white)](https://github.com/mine-vine/desktop-widgets/releases/latest)
+[![Download for Windows](https://img.shields.io/badge/Download_for_Windows-v1.4.0-6e7bff?style=for-the-badge&logo=windows11&logoColor=white)](https://github.com/mine-vine/desktop-widgets/releases/latest)
 
 ![Windows 10/11](https://img.shields.io/badge/Windows-10%20%7C%2011-0a84ff?logo=windows11&logoColor=white)
 ![Electron](https://img.shields.io/badge/Electron-45-47848f?logo=electron&logoColor=white)

@@ -237,6 +237,12 @@
       case 'textarea': { const i = h('<textarea class="inp"></textarea>'); i.value = v ?? ''; i.oninput = debounce(() => set(i.value), 300); return field(o.label, i); }
       case 'number': { const i = h(`<input class="inp" type="number" min="${o.min}" max="${o.max}">`); i.value = v; i.onchange = () => { const n = Math.max(o.min, Math.min(o.max, Math.round(+i.value || o.min))); i.value = n; set(n); }; return field(o.label, i); }
       case 'datetime': { const i = h('<input class="inp" type="datetime-local">'); i.value = v || ''; i.onchange = () => set(i.value); return field(o.label, i); }
+      case 'styles': {
+        // плитки с иконками: [значение, подпись, svg-пути 24×24]
+        const el = h(`<div class="styles">${o.choices.map(([val, l, svg]) => `<button class="st ${val === v ? 'on' : ''}" data-v="${val}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${svg}</svg><span>${esc(l)}</span></button>`).join('')}</div>`);
+        el.onclick = (e) => { const b = e.target.closest('.st'); if (!b) return; el.querySelectorAll('.st').forEach((x) => x.classList.toggle('on', x === b)); set(b.dataset.v, needsRerender); };
+        return field(o.label, el);
+      }
       case 'swatches': {
         const el = h(`<div class="swatches">${o.choices.map(([val, l, c]) => `<button class="sw ${val === v ? 'on' : ''}" data-v="${val}" title="${esc(l)}" style="background:${c}"></button>`).join('')}</div>`);
         el.onclick = (e) => { const b = e.target.closest('.sw'); if (!b) return; el.querySelectorAll('.sw').forEach((x) => x.classList.toggle('on', x === b)); set(b.dataset.v); };

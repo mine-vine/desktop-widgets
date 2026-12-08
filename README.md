@@ -7,7 +7,7 @@
 **Красивые виджеты прямо на рабочем столе Windows** — часы, погода, музыка, календарь, заметки и ещё 11 штук.
 Матовое и жидкое стекло, темы в один клик и живые обои Wallpaper Engine под стеклом.
 
-[![Скачать для Windows](https://img.shields.io/badge/Скачать_для_Windows-v1.1.0-6e7bff?style=for-the-badge&logo=windows11&logoColor=white)](https://github.com/mine-vine/desktop-widgets/releases/latest)
+[![Скачать для Windows](https://img.shields.io/badge/Скачать_для_Windows-v1.2.0-6e7bff?style=for-the-badge&logo=windows11&logoColor=white)](https://github.com/mine-vine/desktop-widgets/releases/latest)
 
 ![Windows 10/11](https://img.shields.io/badge/Windows-10%20%7C%2011-0a84ff?logo=windows11&logoColor=white)
 ![Electron](https://img.shields.io/badge/Electron-45-47848f?logo=electron&logoColor=white)
@@ -72,7 +72,7 @@
 | 📝 | **Заметка** | стикер, текст редактируется прямо на рабочем столе |
 | 🚀 | **Быстрый запуск** | ярлыки программ, папок и сайтов с настоящими иконками |
 | 🎵 | **Сейчас играет** | трек, обложка и управление для любого плеера Windows (Spotify, Яндекс Музыка, браузер…) |
-| 🎚️ | **Визуализатор** | полоски, которые прыгают под звук с ПК |
+| 🎚️ | **Визуализатор** | 8 стилей: столбики, пики, зеркальные, эквалайзер, горы, волна, сигнал, круг; 6 палитр и свечение |
 | 🖼️ | **Фото** | слайд-шоу из ваших фотографий |
 | ⛅ | **Погода** | сейчас и прогноз для любого города (Open-Meteo) |
 | 💱 | **Курсы валют** | официальные курсы ЦБ РФ с изменением за день |

@@ -297,23 +297,53 @@
     audio.catch(() => { audio = null; });
     return audio;
   }
+  // стили: [значение, подпись, иконка (svg-пути в 24×24)] — иконки показывает редактор
+  const VIS_STYLES = [
+    ['bars', 'Столбики', '<path d="M4 20v-6M8 20V8M12 20V4M16 20V10M20 20v-4"/>'],
+    ['peaks', 'С пиками', '<path d="M5 20v-4M10 20v-8M15 20v-5M20 20v-10"/><path d="M4 12.5h2M9 8.5h2M14 11.5h2M19 6.5h2" stroke-width="2.4"/>'],
+    ['mirror', 'Зеркальные', '<path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 10v4"/>'],
+    ['blocks', 'Эквалайзер', '<path d="M4 19h4M4 16h4M10 19h4M10 16h4M10 13h4M10 10h4M10 7h4M16 19h4M16 16h4M16 13h4"/>'],
+    ['spectrum', 'Горы', '<path d="M3 20c2 0 2.5-9 5-9s2.5 5 4.5 5 2.5-11 5-11 2.5 15 3.5 15z" fill="currentColor" fill-opacity=".22"/>'],
+    ['wave', 'Волна', '<path d="M3 12c3 0 3-7 6-7s3 14 6 14 3-7 6-7"/><path d="M3 12c3 0 3 4 6 4s3-8 6-8 3 4 6 4" opacity=".5"/>'],
+    ['scope', 'Сигнал', '<path d="M3 12h3l2-6 3 12 3-9 2 3h5"/>'],
+    ['circle', 'Круг', '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v3.5M12 18v3.5M2.5 12h3.5M18 12h3.5M5.3 5.3l2.4 2.4M16.3 16.3l2.4 2.4M5.3 18.7l2.4-2.4M16.3 7.7l2.4-2.4"/>'],
+  ];
+  W.visStyles = VIS_STYLES;
+  const BAR_STYLES = ['bars', 'peaks', 'mirror', 'blocks', 'circle'];
+
   W.define('visualizer', {
-    name: 'Визуализатор', icon: '🎚️', desc: 'Полоски под звук, который играет на ПК',
+    name: 'Визуализатор', icon: '🎚️', desc: 'Звук с ПК: столбики, эквалайзер, волна, осциллограф, круг',
     sizes: [[4, 2], [4, 1], [2, 2], [6, 2]],
-    defaults: { style: 'bars', bars: 48, color: 'accent' },
+    defaults: { style: 'bars', bars: 48, color: 'accent', gain: 1, glow: false },
     options: [
-      { key: 'style', label: 'Вид', type: 'select', choices: [['bars', 'Столбики'], ['mirror', 'Зеркальные'], ['wave', 'Волна']] },
-      { key: 'bars', label: 'Количество полос', type: 'select', choices: [[24, '24'], [48, '48'], [72, '72']] },
-      { key: 'color', label: 'Цвет', type: 'select', choices: [['accent', 'Акцент темы'], ['rainbow', 'Радуга'], ['text', 'Цвет текста']] },
+      { key: 'style', label: 'Стиль', type: 'styles', choices: VIS_STYLES },
+      { key: 'bars', label: 'Количество полос', type: 'select', choices: [[24, '24'], [48, '48'], [72, '72'], [96, '96']], when: (o) => BAR_STYLES.includes(o.style) },
+      { key: 'color', label: 'Цвет', type: 'swatches', choices: [
+        ['accent', 'Акцент темы', 'var(--acc)'],
+        ['rainbow', 'Радуга', 'conic-gradient(from 90deg, #ff4d6d, #ffd166, #06d6a0, #4cc9f0, #7b61ff, #ff4d6d)'],
+        ['sunset', 'Закат', 'linear-gradient(135deg, #ff3d8b, #ff9f43)'],
+        ['ocean', 'Океан', 'linear-gradient(135deg, #22e1d6, #4f6bff)'],
+        ['aurora', 'Сияние', 'linear-gradient(135deg, #3ef0a0, #9b5cff)'],
+        ['text', 'Цвет текста', '#f4f4f5'],
+      ] },
+      { key: 'gain', label: 'Чувствительность', type: 'select', choices: [[0.7, 'Низкая'], [1, 'Обычная'], [1.5, 'Высокая'], [2.2, 'Максимальная']] },
+      { key: 'glow', label: 'Свечение', type: 'toggle' },
     ],
     mount(el, ctx) {
       el.innerHTML = '<canvas></canvas><div class="v-msg"></div>';
       const cv = q(el, 'canvas'), msg = q(el, '.v-msg');
-      let an = null, data = null, raf = 0, phase = 0, last = 0, quiet = 0, css = null, cssAt = 0;
+      let an = null, data = null, td = null, raf = 0, phase = 0, last = 0, quiet = 0, css = null, cssAt = 0;
+      let accent = [110, 123, 255], text = [255, 255, 255], peaks = [];
       if (!ctx.preview) {
-        getAnalyser().then((a) => { an = a; data = new Uint8Array(a.frequencyBinCount); })
+        getAnalyser().then((a) => { an = a; data = new Uint8Array(a.frequencyBinCount); td = new Uint8Array(a.fftSize); })
           .catch(() => { msg.textContent = 'Нет доступа к звуку системы'; });
       }
+      // CSS-цвет → [r, g, b] через сам canvas (понимает любой формат)
+      const rgbOf = (g, c, fb) => {
+        g.fillStyle = '#000'; g.fillStyle = c || '#000'; const s = g.fillStyle;
+        if (s[0] === '#') return [1, 3, 5].map((k) => parseInt(s.slice(k, k + 2), 16));
+        const m = s.match(/[\d.]+/g); return m ? m.slice(0, 3).map(Number) : fb;
+      };
       const frame = (now = performance.now()) => {
         raf = requestAnimationFrame(frame);
         // не чаще 30 кадров/с: каждый кадр перерисовывает всё окно на рабочем столе
@@ -321,44 +351,150 @@
         last = now;
         const r = cv.getBoundingClientRect(), dpr = devicePixelRatio || 1;
         if (!r.width) return;
-        const o = ctx.options, n = +o.bars || 48;
+        const o = ctx.options, st = o.style || 'bars', gain = +o.gain || 1;
+        const n = BAR_STYLES.includes(st) ? +o.bars || 48 : 64;
         const vals = new Array(n);
+        phase += 0.04;
         if (an) {
           an.getByteFrequencyData(data);
           // логарифмическая шкала частот: больше полос на басы/середину
           for (let i = 0; i < n; i++) {
             const a = Math.floor(Math.pow(i / n, 1.8) * data.length * 0.7), b = Math.max(a + 1, Math.floor(Math.pow((i + 1) / n, 1.8) * data.length * 0.7));
             let s = 0; for (let k = a; k < b; k++) s += data[k];
-            vals[i] = s / (b - a) / 255;
+            vals[i] = Math.min(1, (s / (b - a) / 255) * gain);
           }
           // тишина: последний (пустой) кадр уже нарисован — дальше не перерисовываем
-          quiet = Math.max(...vals) < 0.01 ? quiet + 1 : 0;
+          quiet = Math.max(...vals) < 0.01 && !peaks.some((p) => p > 0.01) ? quiet + 1 : 0;
           if (quiet > 3) return;
+        } else {
+          for (let i = 0; i < n; i++) vals[i] = Math.max(0, 0.25 + 0.22 * Math.sin(i * 0.35 + phase) * Math.sin(phase * 0.7 + i * 0.11) + 0.12 * Math.sin(i * 1.7 + phase * 2));
         }
-        if (!css || now - cssAt > 1000) { css = getComputedStyle(ctx.card); cssAt = now; }
-        if (cv.width !== Math.round(r.width * dpr)) { cv.width = r.width * dpr; cv.height = r.height * dpr; }
+        if (cv.width !== Math.round(r.width * dpr) || cv.height !== Math.round(r.height * dpr)) { cv.width = r.width * dpr; cv.height = r.height * dpr; }
         const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, r.width, r.height);
-        if (!an) {
-          phase += 0.04;
-          for (let i = 0; i < n; i++) vals[i] = 0.25 + 0.22 * Math.sin(i * 0.35 + phase) * Math.sin(phase * 0.7 + i * 0.11) + 0.12 * Math.sin(i * 1.7 + phase * 2);
+        if (!css || now - cssAt > 1000) {
+          css = getComputedStyle(ctx.card); cssAt = now;
+          accent = rgbOf(g, css.getPropertyValue('--accent').trim(), accent);
+          text = rgbOf(g, css.getPropertyValue('--text').trim(), text);
         }
-        const accent = css.getPropertyValue('--accent').trim(), text = css.getPropertyValue('--text').trim();
-        const colorAt = (i) => (o.color === 'rainbow' ? `hsl(${(i / n) * 300 + phase * 20},90%,62%)` : o.color === 'text' ? text : accent);
-        const bw = r.width / n;
-        if (o.style === 'wave') {
+        // цвет в точке t ∈ [0, 1] (слева направо / по кругу) с прозрачностью a
+        const pal = (t, a = 1) => {
+          switch (o.color) {
+            case 'rainbow': return `hsla(${(t * 300 + phase * 20) % 360},90%,62%,${a})`;
+            case 'sunset': return `hsla(${(330 + t * 65) % 360},95%,62%,${a})`;
+            case 'ocean': return `hsla(${175 + t * 60},85%,58%,${a})`;
+            case 'aurora': return `hsla(${150 + t * 120},85%,62%,${a})`;
+            case 'text': return `rgba(${text},${a})`;
+            default: return `rgba(${accent},${a})`;
+          }
+        };
+        const W_ = r.width, H = r.height, bw = W_ / n, tOf = (i) => i / Math.max(1, n - 1);
+        const vgrad = (y0, y1, stops) => { const gr = g.createLinearGradient(0, y0, 0, y1); stops.forEach(([p, c]) => gr.addColorStop(p, c)); return gr; };
+        const hgrad = (a) => { const gr = g.createLinearGradient(0, 0, W_, 0); for (let k = 0; k <= 4; k++) gr.addColorStop(k / 4, pal(k / 4, a)); return gr; };
+        const glow = (c, b = 12) => { if (o.glow) { g.shadowColor = c; g.shadowBlur = b; } };
+        // пики падают медленнее столбиков
+        if (peaks.length !== n) peaks = new Array(n).fill(0);
+        for (let i = 0; i < n; i++) peaks[i] = Math.max(vals[i], peaks[i] - 0.014);
+
+        if (st === 'bars' || st === 'peaks') {
+          const top = st === 'peaks' ? H - 6 : H;
+          vals.forEach((v, i) => {
+            const t = tOf(i), h = Math.max(3, v * top), x = i * bw + bw * 0.18, w = bw * 0.64;
+            glow(pal(t, 0.7));
+            g.fillStyle = vgrad(H - h, H, [[0, pal(t, 1)], [1, pal(t, 0.4)]]);
+            g.beginPath(); g.roundRect(x, H - h, w, h, Math.min(w / 2, 4)); g.fill();
+            if (st === 'peaks') {
+              g.fillStyle = pal(t, 1);
+              g.beginPath(); g.roundRect(x, H - peaks[i] * top - 6, w, 2.5, 1.25); g.fill();
+            }
+          });
+        } else if (st === 'mirror') {
+          vals.forEach((v, i) => {
+            const t = tOf(i), h = Math.max(1.5, v * H * 0.5), x = i * bw + bw * 0.18, w = bw * 0.64;
+            glow(pal(t, 0.7));
+            g.fillStyle = vgrad(H / 2 - h, H / 2 + h, [[0, pal(t, 1)], [0.5, pal(t, 0.45)], [1, pal(t, 1)]]);
+            g.beginPath(); g.roundRect(x, H / 2 - h, w, h * 2, Math.min(w / 2, 4)); g.fill();
+          });
+        } else if (st === 'blocks') {
+          const S = Math.max(5, Math.min(24, Math.floor(H / 7))), sh = H / S;
+          vals.forEach((v, i) => {
+            const t = tOf(i), lit = Math.round(v * S), pk = Math.min(S - 1, Math.round(peaks[i] * S)), x = i * bw + bw * 0.12, w = bw * 0.76;
+            for (let s = 0; s < S; s++) {
+              const on = s < lit || (s === pk && pk > 0);
+              if (on) glow(pal(t, 0.6), 8); else g.shadowBlur = 0;
+              g.fillStyle = on ? pal(t, 0.5 + (0.5 * s) / S) : pal(t, 0.07);
+              g.beginPath(); g.roundRect(x, H - (s + 1) * sh + 1, w, sh - 2, 1.5); g.fill();
+            }
+          });
+        } else if (st === 'spectrum') {
+          const pts = vals.map((v, i) => [i * bw + bw / 2, H - 2 - v * (H - 6) * 0.95]);
+          const path = () => {
+            g.moveTo(0, pts[0][1]);
+            for (let i = 0; i < pts.length - 1; i++) g.quadraticCurveTo(pts[i][0], pts[i][1], (pts[i][0] + pts[i + 1][0]) / 2, (pts[i][1] + pts[i + 1][1]) / 2);
+            g.lineTo(W_, pts[pts.length - 1][1]);
+          };
+          g.beginPath(); path(); g.lineTo(W_, H); g.lineTo(0, H); g.closePath();
+          const fill = g.createLinearGradient(0, 0, W_, 0);
+          for (let k = 0; k <= 4; k++) fill.addColorStop(k / 4, pal(k / 4, 0.42));
+          g.fillStyle = fill; g.fill();
+          // затухание заливки книзу
+          g.globalCompositeOperation = 'destination-out';
+          g.fillStyle = vgrad(0, H, [[0, 'rgba(0,0,0,0)'], [1, 'rgba(0,0,0,.7)']]); g.fillRect(0, 0, W_, H);
+          g.globalCompositeOperation = 'source-over';
+          glow(pal(0.5, 0.8));
+          g.beginPath(); path(); g.strokeStyle = hgrad(1); g.lineWidth = 2.2; g.lineJoin = 'round'; g.stroke();
+        } else if (st === 'wave') {
+          // три полупрозрачные волны: басы, середина, верха
+          const avg = (a, b) => { let s = 0; for (let i = a; i < b; i++) s += vals[i]; return s / (b - a); };
+          const bands = [avg(0, n / 6) * 1.1, avg(n / 6, n / 2) * 1.4, avg(n / 2, n) * 2.2];
+          const mid = H / 2, steps = Math.max(48, Math.round(W_ / 4));
+          g.lineWidth = 1.6;
+          bands.forEach((e, k) => {
+            const A = Math.min(1, e) * H * 0.46 + 1, f = (1.2 + k * 0.7) * Math.PI * 2, ph = phase * (1.6 + k * 0.5) + k * 2;
+            const y = (s, sign) => { const x = s / steps; return mid + sign * A * Math.pow(Math.sin(Math.PI * x), 2) * Math.sin(x * f + ph); };
+            g.beginPath();
+            for (let s = 0; s <= steps; s++) g.lineTo((s / steps) * W_, y(s, -1));
+            for (let s = steps; s >= 0; s--) g.lineTo((s / steps) * W_, y(s, 1));
+            g.closePath();
+            const t = k / 2;
+            g.fillStyle = pal(t, 0.2); g.shadowBlur = 0; g.fill();
+            glow(pal(t, 0.8), 10);
+            g.strokeStyle = pal(t, 0.9); g.stroke();
+          });
+          g.shadowBlur = 0; g.fillStyle = pal(0.5, 0.25); g.fillRect(0, mid - 0.5, W_, 1);
+        } else if (st === 'scope') {
+          const mid = H / 2, amp = H * 0.45;
+          let N = 256, at = (k) => Math.sin(k * 0.11 + phase * 3) * 0.35 * Math.sin(phase * 0.9) + Math.sin(k * 0.37 - phase * 5) * 0.15;
+          if (an) {
+            an.getByteTimeDomainData(td);
+            // начинаем с перехода через ноль вверх — картинка не «бегает»
+            let z = 0; while (z < td.length / 2 && !(td[z] < 128 && td[z + 1] >= 128)) z++;
+            N = Math.min(512, td.length - z); at = (k) => (td[z + k] - 128) / 128;
+          }
+          g.shadowBlur = 0; g.fillStyle = pal(0.5, 0.18); g.fillRect(0, mid - 0.5, W_, 1);
+          glow(pal(0.5, 0.9), 14);
           g.beginPath();
-          vals.forEach((v, i) => { const x = i * bw + bw / 2, y = r.height / 2 - (v - 0.05) * r.height * 0.45 * Math.sin(i * 0.9 + phase * 3); i ? g.lineTo(x, y) : g.moveTo(x, y); });
-          const grad = g.createLinearGradient(0, 0, r.width, 0);
-          grad.addColorStop(0, colorAt(0)); grad.addColorStop(1, colorAt(n - 1));
-          g.strokeStyle = grad; g.lineWidth = 3; g.lineJoin = 'round'; g.stroke();
-          return;
+          for (let k = 0; k < N; k++) g.lineTo((k / (N - 1)) * W_, mid - Math.max(-1, Math.min(1, at(k) * gain)) * amp);
+          g.strokeStyle = hgrad(1); g.lineWidth = 2; g.lineJoin = 'round'; g.stroke();
+        } else if (st === 'circle') {
+          const cx = W_ / 2, cy = H / 2, R = Math.min(W_, H) / 2 - 2, r0 = R * 0.46;
+          const bass = vals.slice(0, Math.max(1, n >> 3)).reduce((s, v) => s + v, 0) / Math.max(1, n >> 3);
+          g.fillStyle = pal(0, 0.1 + bass * 0.18);
+          g.beginPath(); g.arc(cx, cy, r0 * (0.72 + bass * 0.22), 0, Math.PI * 2); g.fill();
+          g.strokeStyle = pal(0, 0.3); g.lineWidth = 1.5;
+          g.beginPath(); g.arc(cx, cy, r0, 0, Math.PI * 2); g.stroke();
+          g.lineCap = 'round'; g.lineWidth = Math.max(1.5, Math.min(5, ((Math.PI * 2 * r0) / n) * 0.55));
+          for (let i = 0; i < n; i++) {
+            // зеркально по кругу: басы сверху, верха снизу — без шва
+            const m = Math.floor((1 - Math.abs((2 * i) / n - 1)) * (n - 1)), v = vals[m];
+            const a = (i / n) * Math.PI * 2 - Math.PI / 2, l0 = r0 + 3, l1 = l0 + Math.max(1.5, v * (R - l0));
+            const t = m / (n - 1);
+            glow(pal(t, 0.7), 8);
+            g.strokeStyle = pal(t, 0.95);
+            g.beginPath(); g.moveTo(cx + Math.cos(a) * l0, cy + Math.sin(a) * l0); g.lineTo(cx + Math.cos(a) * l1, cy + Math.sin(a) * l1); g.stroke();
+          }
+          g.lineCap = 'butt';
         }
-        vals.forEach((v, i) => {
-          const h = Math.max(3, Math.min(1, v) * r.height * (o.style === 'mirror' ? 0.5 : 1));
-          g.fillStyle = colorAt(i);
-          const x = i * bw + bw * 0.18, w = bw * 0.64, y = o.style === 'mirror' ? r.height / 2 - h : r.height - h;
-          g.beginPath(); g.roundRect(x, y, w, o.style === 'mirror' ? h * 2 : h, Math.min(w / 2, 4)); g.fill();
-        });
+        g.shadowBlur = 0;
       };
       frame();
       return { destroy: () => cancelAnimationFrame(raf) };

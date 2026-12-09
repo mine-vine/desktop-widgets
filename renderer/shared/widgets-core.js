@@ -205,19 +205,132 @@
     weatherCache.set(k, { t: Date.now(), d });
     return d;
   }
+  // для островка: та же загрузка и тот же кэш, что у виджета «Погода»
+  W.getWeather = getWeather;
+  W.weatherKind = (code) => WMO[code] || ['—', 'cloud'];   // → [описание, значок]
   const deg = (s) => (Math.round(s) === 0 ? 0 : Math.round(s));
+
+  // «Живая» погода: снег, дождь, гроза, блик солнца, звёзды ясной ночью, туман — внутри карточки, за текстом.
+  // Сила — по коду погоды (небольшой снег реже сильного). Кадров немного: окно на рабочем столе перерисовывается целиком.
+  const FX = {
+    71: ['snow', 22], 73: ['snow', 40], 75: ['snow', 65], 77: ['snow', 26], 85: ['snow', 36], 86: ['snow', 65],
+    51: ['rain', 22], 53: ['rain', 30], 55: ['rain', 40], 56: ['rain', 28], 57: ['rain', 40], 61: ['rain', 34], 63: ['rain', 58],
+    65: ['rain', 95], 66: ['rain', 40], 67: ['rain', 60], 80: ['rain', 45], 81: ['rain', 70], 82: ['rain', 100],
+    95: ['storm', 80], 96: ['storm', 90], 99: ['storm', 100], 45: ['fog', 1], 48: ['fog', 1],
+  };
+  W.weatherFxMode = (code, day) => {
+    if (FX[code]) return { kind: FX[code][0], n: FX[code][1] };
+    if (code <= 1) return day ? { kind: 'sun', n: 1 } : { kind: 'stars', n: 18 };
+    if (code === 2) return day ? { kind: 'sun', n: 0.55 } : { kind: 'stars', n: 9 };
+    return null;
+  };
+  function weatherFx(card) {
+    const cv = document.createElement('canvas');
+    cv.className = 'w-fx';
+    const content = card.querySelector(':scope > .content');
+    if (content) card.insertBefore(cv, content); else card.prepend(cv);
+    let mode = null, parts = [], raf = 0, last = 0, flash = 0, nextFlash = 0, light = true, colAt = 0;
+    const rnd = (a, b) => a + Math.random() * (b - a);
+    const set = (m) => {
+      mode = W.motion === false ? null : m; parts = [];
+      cv.getContext('2d').clearRect(0, 0, cv.width, cv.height);
+    };
+    const frame = (now) => {
+      raf = requestAnimationFrame(frame);
+      if (!mode) return;
+      const step = mode.kind === 'snow' || mode.kind === 'rain' || mode.kind === 'storm' ? 42 : 90;   // ~24 и ~11 кадров/с
+      if (now - last < step) return;
+      last = now;
+      const r = card.getBoundingClientRect(), dpr = devicePixelRatio || 1, Wd = r.width, H = r.height;
+      if (!Wd) return;
+      if (cv.width !== Math.round(Wd * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Wd * dpr; cv.height = H * dpr; }
+      const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, Wd, H);
+      // светлая тема: белые снежинки не видны — рисуем их голубовато-серыми
+      if (now - colAt > 2000) {
+        colAt = now;
+        const tc = getComputedStyle(card).getPropertyValue('--text').trim().match(/[\da-f]{2}/gi);
+        light = !tc || tc.slice(0, 3).reduce((s, h) => s + parseInt(h, 16), 0) > 380;
+      }
+      const ink = light ? '255,255,255' : '110,135,175';
+      const k = mode.kind, t = now / 1000;
+      if (k === 'snow') {
+        while (parts.length < mode.n) parts.push({ x: rnd(0, Wd), y: parts.done ? rnd(-20, -4) : rnd(0, H), r: rnd(0.7, 2.1), vy: rnd(0.35, 0.9), ph: rnd(0, 6), a: rnd(0.35, 0.8) });
+        parts.done = true;
+        for (const p of parts) {
+          p.y += p.vy * (0.7 + p.r * 0.35); p.x += Math.sin(t * 0.9 + p.ph) * 0.35;
+          if (p.y > H + 4) { p.y = rnd(-12, -4); p.x = rnd(0, Wd); }
+          g.fillStyle = `rgba(${ink},${p.a})`; g.beginPath(); g.arc(p.x, p.y, p.r, 0, Math.PI * 2); g.fill();
+        }
+      } else if (k === 'rain' || k === 'storm') {
+        while (parts.length < mode.n) parts.push({ x: rnd(0, Wd * 1.2), y: parts.length && parts.done ? rnd(-40, -5) : rnd(0, H), l: rnd(7, 15), v: rnd(9, 14), a: rnd(0.18, 0.42) });
+        parts.done = true;
+        g.lineCap = 'round'; g.lineWidth = 1.1;
+        for (const p of parts) {
+          p.y += p.v; p.x -= p.v * 0.16;
+          if (p.y > H + 10) { p.y = rnd(-30, -5); p.x = rnd(0, Wd * 1.2); }
+          g.strokeStyle = `rgba(${light ? '200,225,255' : '90,130,190'},${p.a})`;
+          g.beginPath(); g.moveTo(p.x, p.y); g.lineTo(p.x + p.l * 0.16, p.y - p.l); g.stroke();
+        }
+        if (k === 'storm') {   // вспышка молнии раз в 7–15 с
+          if (!nextFlash) nextFlash = now + rnd(3000, 8000);
+          if (now > nextFlash) { flash = 1; nextFlash = now + rnd(7000, 15000); }
+          if (flash > 0.02) { g.fillStyle = `rgba(255,255,255,${flash * 0.22})`; g.fillRect(0, 0, Wd, H); flash *= 0.72; }
+        }
+      } else if (k === 'sun') {
+        // мягкий тёплый блик вокруг значка солнца: «дышит», лучи медленно поворачиваются, изредка по карточке проходит отсвет
+        const ic = card.querySelector('.w-icon svg'), ir = ic?.getBoundingClientRect();
+        const cx = ir ? ir.left - r.left + ir.width * 0.42 : Wd * 0.8, cy = ir ? ir.top - r.top + ir.height * 0.4 : H * 0.25;
+        const s = mode.n, R = Math.max(Wd, H) * 0.75;
+        const glow = g.createRadialGradient(cx, cy, 0, cx, cy, R);
+        glow.addColorStop(0, `rgba(255,214,120,${(0.2 + 0.05 * Math.sin(t * 0.8)) * s})`); glow.addColorStop(0.35, `rgba(255,190,90,${0.07 * s})`); glow.addColorStop(1, 'rgba(255,190,90,0)');
+        g.fillStyle = glow; g.fillRect(0, 0, Wd, H);
+        g.save(); g.translate(cx, cy); g.rotate(t * 0.05);
+        for (let i = 0; i < 7; i++) {
+          g.rotate((Math.PI * 2) / 7);
+          const ray = g.createLinearGradient(0, 0, R, 0);
+          ray.addColorStop(0, `rgba(255,226,150,${0.09 * s})`); ray.addColorStop(1, 'rgba(255,226,150,0)');
+          g.fillStyle = ray; g.beginPath(); g.moveTo(0, 0); g.lineTo(R, -R * 0.06); g.lineTo(R, R * 0.06); g.closePath(); g.fill();
+        }
+        g.restore();
+        const sw = (t % 11) / 2.2;   // отсвет: 2,2 с из каждых 11
+        if (sw < 1) {
+          const x = -Wd * 0.4 + sw * Wd * 1.8, band = g.createLinearGradient(x - 60, 0, x + 60, H * 0.3);
+          band.addColorStop(0, 'rgba(255,255,255,0)'); band.addColorStop(0.5, `rgba(255,255,255,${0.07 * s})`); band.addColorStop(1, 'rgba(255,255,255,0)');
+          g.fillStyle = band; g.fillRect(0, 0, Wd, H);
+        }
+      } else if (k === 'stars') {
+        while (parts.length < mode.n) parts.push({ x: rnd(0, Wd), y: rnd(0, H * 0.65), r: rnd(0.5, 1.3), ph: rnd(0, 6), sp: rnd(0.6, 1.6) });
+        for (const p of parts) {
+          g.fillStyle = `rgba(${ink},${0.15 + 0.5 * (0.5 + 0.5 * Math.sin(t * p.sp + p.ph))})`;
+          g.beginPath(); g.arc(p.x, p.y, p.r, 0, Math.PI * 2); g.fill();
+        }
+      } else if (k === 'fog') {
+        while (parts.length < 4) parts.push({ y: rnd(0.25, 0.95), w: rnd(0.6, 1.1), sp: rnd(0.008, 0.02), ph: rnd(0, 1), a: rnd(0.06, 0.11) });
+        for (const p of parts) {
+          const x = (((t * p.sp + p.ph) % 1) * 1.6 - 0.3) * Wd, rw = Wd * p.w, gr = g.createRadialGradient(x, p.y * H, 0, x, p.y * H, rw);
+          gr.addColorStop(0, `rgba(${ink},${p.a})`); gr.addColorStop(1, `rgba(${ink},0)`);
+          g.fillStyle = gr; g.fillRect(0, 0, Wd, H);
+        }
+      }
+    };
+    raf = requestAnimationFrame(frame);
+    return { set, destroy() { cancelAnimationFrame(raf); cv.remove(); } };
+  }
   const dayName = (iso, style = 'short') => new Date(iso + 'T12:00').toLocaleDateString(W.locale, { weekday: style });
   W.define('weather', {
     name: L('Погода', 'Weather'), icon: '⛅', desc: L('Сейчас и прогноз (Open-Meteo)', 'Now and forecast (Open-Meteo)'),
     sizes: [[2, 2], [4, 2]],
-    defaults: { city: { name: L('Москва', 'London'), lat: W.lang === 'en' ? 51.5072 : 55.7558, lon: W.lang === 'en' ? -0.1276 : 37.6173 }, units: 'c' },
+    defaults: { city: { name: L('Москва', 'London'), lat: W.lang === 'en' ? 51.5072 : 55.7558, lon: W.lang === 'en' ? -0.1276 : 37.6173 }, units: 'c', fx: true },
     options: [
       { key: 'city', label: L('Город', 'City'), type: 'city' },
       { key: 'units', label: L('Единицы', 'Units'), type: 'select', choices: [['c', '°C'], ['f', '°F']] },
+      { key: 'fx', label: L('Живая погода: снег, дождь, солнце', 'Live weather: snow, rain, sun'), type: 'toggle' },
     ],
     mount(el, ctx) {
       el.innerHTML = `<div class="w-now"><div class="w-city"></div><div class="w-main"><div class="w-temp">--°</div><div class="w-icon"></div></div>
         <div class="w-desc">${L('Загрузка…', 'Loading…')}</div><div class="w-hl"></div><div class="w-feels"></div><div class="w-foot"></div></div><div class="w-fc"></div>`;
+      const fx = ctx.options.fx !== false && !ctx.preview && ctx.card ? weatherFx(ctx.card) : null;
+      if (fx) ctx.card.__fx = fx;   // для отладки: ctx.card.__fx.set({ kind: 'rain', n: 60 })
       const load = async () => {
         const o = ctx.options;
         q(el, '.w-city').textContent = o.city.name;
@@ -225,6 +338,7 @@
           const d = await getWeather(o.city, o.units), c = d.current, [desc, kind] = WMO[c.weather_code] || ['—', 'cloud'];
           q(el, '.w-temp').textContent = `${deg(c.temperature_2m)}°`;
           q(el, '.w-icon').innerHTML = W.weatherIcon(kind, c.is_day);
+          fx?.set(W.weatherFxMode(c.weather_code, c.is_day));
           q(el, '.w-desc').textContent = desc;
           q(el, '.w-hl').textContent = `↑ ${deg(d.daily.temperature_2m_max[0])}°   ↓ ${deg(d.daily.temperature_2m_min[0])}°`;
           q(el, '.w-feels').textContent = `${L('Ощущается как', 'Feels like')} ${deg(c.apparent_temperature)}°`;
@@ -239,7 +353,7 @@
       };
       load();
       const t = setInterval(load, 15 * 60 * 1000);
-      return { destroy: () => clearInterval(t) };
+      return { destroy: () => { clearInterval(t); fx?.destroy(); } };
     },
     // подробно: по часам на сутки и на неделю
     detailsSize: [4, 4],
@@ -537,6 +651,7 @@
       window.addEventListener('storage', onStorage);
       // уведомления шлёт только рабочий стол, не превью
       const t = ctx.preview ? 0 : setInterval(() => {
+        if (W.islandAlive()) return;   // напоминает островок — карточкой с кнопками «Готово» и «Через 10 минут»
         const now = new Date(), hm = now.toTimeString().slice(0, 5), day = now.toDateString();
         let changed = false;
         list.forEach((r) => {
@@ -575,11 +690,23 @@
         idx = (i + imgs.length) % imgs.length;
         imgs.forEach((im, k) => im.classList.toggle('on', k === idx));
       };
-      el.querySelectorAll('img').forEach((im) => (im.onerror = () => im.remove()));
+      // «Целиком»: фото меньше карточки — подгоняем рамку картинки под само фото, чтобы скруглить его углы
+      const fitAll = () => {
+        if (o.fit !== 'contain') return;
+        const W_ = el.clientWidth, H = el.clientHeight, pad = 10;   // отступ от краёв карточки
+        el.querySelectorAll('img').forEach((im) => {
+          if (!im.naturalWidth) return;
+          const s = Math.min((W_ - pad * 2) / im.naturalWidth, (H - pad * 2) / im.naturalHeight), w = im.naturalWidth * s, h = im.naturalHeight * s;
+          Object.assign(im.style, { width: w + 'px', height: h + 'px', left: (W_ - w) / 2 + 'px', top: (H - h) / 2 + 'px' });
+        });
+      };
+      el.classList.toggle('contain', o.fit === 'contain');
+      el.querySelectorAll('img').forEach((im) => { im.onerror = () => im.remove(); im.onload = fitAll; });
+      const ro = new ResizeObserver(fitAll); ro.observe(el);
       q(el, '.p-stage').onclick = () => show(idx + 1);
-      show(0);
+      show(0); fitAll();
       const t = setInterval(() => show(idx + 1), (+o.interval || 12) * 1000);
-      return { destroy: () => clearInterval(t) };
+      return { destroy: () => { clearInterval(t); ro.disconnect(); } };
     },
   });
 

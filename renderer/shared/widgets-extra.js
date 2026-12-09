@@ -58,7 +58,8 @@
         st.left = total(); st.running = false; keep();
         if (!ctx.preview && !quiet) {
           if (ctx.options.sound) W.chime();
-          new Notification(L('Помодоро', 'Pomodoro'), { body: st.mode === 'work' ? L('Перерыв окончен — за работу!', 'Break is over — back to work!') : L('Время отдохнуть', 'Time for a break') });
+          // с островком — его карточка с кнопкой «Начать перерыв» вместо уведомления Windows
+          if (!W.islandAlive()) new Notification(L('Помодоро', 'Pomodoro'), { body: st.mode === 'work' ? L('Перерыв окончен — за работу!', 'Break is over — back to work!') : L('Время отдохнуть', 'Time for a break') });
         }
       };
       const t = setInterval(() => {
@@ -73,6 +74,16 @@
       // (давно — без сигнала: напоминать о перерыве, который был час назад, незачем)
       if (st.running && st.left <= 0) next(Date.now() - endAt > 60000);
       render();
+      // старт/пауза/сброс из островка — он пишет то же состояние (storage приходит только в другие окна)
+      const onStore = (e) => {
+        if (ctx.preview || e.key !== `${ctx.id}:timer` || !e.newValue) return;
+        let s; try { s = JSON.parse(e.newValue); } catch { return; }
+        if (!s || !['work', 'rest', 'long'].includes(s.mode)) return;
+        st.mode = s.mode; st.running = !!s.running; endAt = s.endAt || 0;
+        st.left = st.running ? Math.max(0, (endAt - Date.now()) / 1000) : Math.min(s.left ?? total(), total());
+        render();
+      };
+      window.addEventListener('storage', onStore);
       return {
         update() {
           // новая длительность: не начатый таймер берёт её сразу, поставленный на паузу — сохраняет остаток
@@ -80,7 +91,7 @@
           if (!st.running && (st.left === lastTotal || st.left > T)) { st.left = T; keep(); }
           lastTotal = T; render();
         },
-        destroy: () => clearInterval(t),
+        destroy: () => { clearInterval(t); window.removeEventListener('storage', onStore); },
       };
     },
   });
@@ -310,7 +321,7 @@
 
   /* ===================== ВИЗУАЛИЗАТОР ЗВУКА ===================== */
   // Один захват системного звука на окно, сколько бы визуализаторов ни было
-  let audio = null;
+  let audio = null, cur = null, restartAt = 0, restartGap = 10000;
   function getAnalyser() {
     if (audio) return audio;
     audio = (async () => {
@@ -318,12 +329,30 @@
       stream.getVideoTracks().forEach((t) => t.stop());
       if (!stream.getAudioTracks().length) throw new Error('no audio');
       const ac = new AudioContext(), src = ac.createMediaStreamSource(stream), an = ac.createAnalyser();
+      if (ac.state === 'suspended') ac.resume().catch(() => {});
       an.fftSize = 1024; an.smoothingTimeConstant = 0.78; src.connect(an);
+      cur = { stream, ac };
+      // захват оборвался (например, пропало устройство) — переподключаемся
+      stream.getAudioTracks().forEach((t) => t.addEventListener('ended', () => restartAudio(true)));
       return an;
     })();
     audio.catch(() => { audio = null; });
     return audio;
   }
+  // Захват звука системы «привязан» к устройству вывода, которое было основным при запуске:
+  // подключили наушники (или сменили устройство в Windows) — визуализатор слышал бы тишину. Захватываем заново.
+  function restartAudio(force = false) {
+    if (!audio && !cur) return;
+    const now = Date.now();
+    // по тишине: 10 с, потом 20, 40… до 5 мин (видео без звука «играет», а слышно ничего) — пока звук снова не появится
+    if (!force) { if (now - restartAt < restartGap) return; restartGap = Math.min(restartGap * 2, 300000); }
+    restartAt = now;
+    try { cur?.stream.getTracks().forEach((t) => t.stop()); cur?.ac.close(); } catch {}
+    cur = null; audio = null;
+    W.bus.emit('audio-reset', now);
+  }
+  let devT = 0;
+  navigator.mediaDevices?.addEventListener?.('devicechange', () => { clearTimeout(devT); devT = setTimeout(() => restartAudio(true), 1500); });
   // стили: [значение, подпись, иконка (svg-пути в 24×24)] — иконки показывает редактор
   const VIS_STYLES = [
     ['bars', L('Столбики', 'Bars'), '<path d="M4 20v-6M8 20V8M12 20V4M16 20V10M20 20v-4"/>'],
@@ -334,12 +363,15 @@
     ['wave', L('Волна', 'Wave'), '<path d="M3 12c3 0 3-7 6-7s3 14 6 14 3-7 6-7"/><path d="M3 12c3 0 3 4 6 4s3-8 6-8 3 4 6 4" opacity=".5"/>'],
     ['scope', L('Сигнал', 'Scope'), '<path d="M3 12h3l2-6 3 12 3-9 2 3h5"/>'],
     ['circle', L('Круг', 'Circle'), '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v3.5M12 18v3.5M2.5 12h3.5M18 12h3.5M5.3 5.3l2.4 2.4M16.3 16.3l2.4 2.4M5.3 18.7l2.4-2.4M16.3 7.7l2.4-2.4"/>'],
+    ['cover', L('Пластинка', 'Record'), '<circle cx="12" cy="12" r="5.5" fill="currentColor" fill-opacity=".25"/><circle cx="12" cy="12" r="1.2"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/>'],
+    ['sparks', L('Огоньки', 'Sparks'), '<circle cx="6" cy="17" r="1.6"/><circle cx="11" cy="11" r="1.2"/><circle cx="16" cy="15" r="1.8"/><circle cx="18" cy="7" r="1"/><circle cx="8" cy="6" r=".9"/><path d="M3 21h18" opacity=".5"/>'],
+    ['ribbons', L('Ленты', 'Ribbons'), '<path d="M3 13c4-6 7 6 11 0s5-3 7-2"/><path d="M3 11c4-3 7 5 11 1s5-4 7-3" opacity=".6"/><path d="M3 15c4-5 7 3 11-1s5-2 7-1" opacity=".35"/>'],
   ];
   W.visStyles = VIS_STYLES;
-  const BAR_STYLES = ['bars', 'peaks', 'mirror', 'blocks', 'circle'];
+  const BAR_STYLES = ['bars', 'peaks', 'mirror', 'blocks', 'circle', 'cover'];
 
   W.define('visualizer', {
-    name: L('Визуализатор', 'Visualizer'), icon: '🎚️', desc: L('Звук с ПК: столбики, эквалайзер, волна, осциллограф, круг', 'PC audio: bars, equalizer, wave, scope, circle'),
+    name: L('Визуализатор', 'Visualizer'), icon: '🎚️', desc: L('Звук с ПК: столбики, эквалайзер, волна, круг, пластинка, огоньки', 'PC audio: bars, equalizer, wave, circle, record, sparks'),
     sizes: [[4, 2], [4, 1], [2, 2], [6, 2]],
     defaults: { style: 'bars', bars: 48, color: 'accent', gain: 1, glow: false },
     options: [
@@ -361,10 +393,32 @@
       const cv = q(el, 'canvas'), msg = q(el, '.v-msg');
       let an = null, data = null, td = null, raf = 0, phase = 0, last = 0, quiet = 0, css = null, cssAt = 0;
       let accent = [110, 123, 255], text = [255, 255, 255], peaks = [];
-      if (!ctx.preview) {
-        getAnalyser().then((a) => { an = a; data = new Uint8Array(a.frequencyBinCount); td = new Uint8Array(a.fftSize); })
+      // «Пластинка»: обложка текущего трека в центре, крутится, пока звучит музыка
+      let cover = null, coverSrc = null, spin = 0, thumb = null;
+      let playing = false;
+      const onCover = (d) => {
+        // сообщения бывают неполными (только позиция) — меняем то, что в них есть
+        if ('status' in d) playing = d.status === 'Playing';
+        if ('active' in d && !d.active) playing = false;
+        if ('thumb' in d) thumb = d.thumb || null;
+        const src = d.active ? thumb : null;
+        if (src === coverSrc) return;
+        coverSrc = src; cover = null;
+        if (src) { const im = new Image(); im.onload = () => { if (coverSrc === src) cover = im; }; im.src = src; }
+      };
+      const offMedia = W.bus.on('media', onCover);
+      // обложка приходит не в каждом сообщении — при пересоздании виджета берём её у main
+      window.api.getMedia?.().then((d) => d && onCover(d)).catch(() => {});
+      // «Огоньки»: частицы поднимаются снизу, их тем больше и тем они быстрее, чем громче басы
+      let sparks = [], silentSince = 0;
+      const connect = () => {
+        an = null;
+        getAnalyser().then((a) => { an = a; data = new Uint8Array(a.frequencyBinCount); td = new Uint8Array(a.fftSize); msg.textContent = ''; quiet = 0; })
           .catch(() => { msg.textContent = L('Нет доступа к звуку системы', 'No access to system audio'); });
-      }
+      };
+      const offReset = ctx.preview ? () => {} : W.bus.on('audio-reset', () => { if (an) connect(); });
+      if (!ctx.preview) connect();
+      ctx.card.__vis = () => ({ an: !!an, playing, silentSince, quiet });   // для отладки
       // CSS-цвет → [r, g, b] через сам canvas (понимает любой формат)
       const rgbOf = (g, c, fb) => {
         g.fillStyle = '#000'; g.fillStyle = c || '#000'; const s = g.fillStyle;
@@ -391,8 +445,12 @@
             vals[i] = Math.min(1, (s / (b - a) / 255) * gain);
           }
           // тишина: последний (пустой) кадр уже нарисован — дальше не перерисовываем
+          // музыка играет, а мы 5 с слышим тишину — скорее всего, сменилось устройство вывода: захватываем звук заново
+          const loud = Math.max(...vals);
+          if (playing && loud < 0.003) { silentSince ||= now; if (now - silentSince > 5000) { silentSince = 0; restartAudio(); } } else silentSince = 0;
+          if (loud > 0.02) restartGap = 10000;
           quiet = Math.max(...vals) < 0.01 && !peaks.some((p) => p > 0.01) ? quiet + 1 : 0;
-          if (quiet > 3) return;
+          if (quiet > 3 && !(st === 'sparks' && sparks.length)) return;   // огоньки сначала догорают
         } else {
           for (let i = 0; i < n; i++) vals[i] = Math.max(0, 0.25 + 0.22 * Math.sin(i * 0.35 + phase) * Math.sin(phase * 0.7 + i * 0.11) + 0.12 * Math.sin(i * 1.7 + phase * 2));
         }
@@ -471,7 +529,7 @@
           g.beginPath(); path(); g.strokeStyle = hgrad(1); g.lineWidth = 2.2; g.lineJoin = 'round'; g.stroke();
         } else if (st === 'wave') {
           // три полупрозрачные волны: басы, середина, верха
-          const avg = (a, b) => { let s = 0; for (let i = a; i < b; i++) s += vals[i]; return s / (b - a); };
+          const avg = (a, b) => { a = Math.floor(a); b = Math.floor(b); let s = 0; for (let i = a; i < b; i++) s += vals[i]; return s / Math.max(1, b - a); };
           const bands = [avg(0, n / 6) * 1.1, avg(n / 6, n / 2) * 1.4, avg(n / 2, n) * 2.2];
           const mid = H / 2, steps = Math.max(48, Math.round(W_ / 4));
           g.lineWidth = 1.6;
@@ -520,11 +578,336 @@
             g.beginPath(); g.moveTo(cx + Math.cos(a) * l0, cy + Math.sin(a) * l0); g.lineTo(cx + Math.cos(a) * l1, cy + Math.sin(a) * l1); g.stroke();
           }
           g.lineCap = 'butt';
+        } else if (st === 'cover') {
+          const cx = W_ / 2, cy = H / 2, R = Math.min(W_, H) / 2 - 2, r0 = R * 0.56;
+          const bass = vals.slice(0, Math.max(1, n >> 3)).reduce((s, v) => s + v, 0) / Math.max(1, n >> 3);
+          const loud = Math.max(...vals);
+          spin += 0.006 + bass * 0.03;   // крутится быстрее на басах; в тишине кадры не рисуются — стоит
+          // лучи вокруг пластинки
+          g.lineCap = 'round'; g.lineWidth = Math.max(1.5, Math.min(4, ((Math.PI * 2 * (r0 + 6)) / n) * 0.5));
+          for (let i = 0; i < n; i++) {
+            const m = Math.floor((1 - Math.abs((2 * i) / n - 1)) * (n - 1)), v = vals[m], t = m / (n - 1);
+            const a = (i / n) * Math.PI * 2 - Math.PI / 2, l0 = r0 + 5, l1 = l0 + Math.max(1.2, v * (R - l0));
+            glow(pal(t, 0.7), 8);
+            g.strokeStyle = pal(t, 0.9);
+            g.beginPath(); g.moveTo(cx + Math.cos(a) * l0, cy + Math.sin(a) * l0); g.lineTo(cx + Math.cos(a) * l1, cy + Math.sin(a) * l1); g.stroke();
+          }
+          g.lineCap = 'butt'; g.shadowBlur = 0;
+          // сама пластинка: обложка (или винил в цвет темы), чуть «дышит» на басах
+          const rr = r0 * (0.97 + bass * 0.05);
+          g.save(); g.translate(cx, cy); g.rotate(spin);
+          g.beginPath(); g.arc(0, 0, rr, 0, Math.PI * 2); g.clip();
+          if (cover) {
+            const s = Math.max((rr * 2) / cover.width, (rr * 2) / cover.height);
+            g.drawImage(cover, -cover.width * s / 2, -cover.height * s / 2, cover.width * s, cover.height * s);
+          } else {
+            g.fillStyle = '#141418'; g.fillRect(-rr, -rr, rr * 2, rr * 2);
+            g.strokeStyle = 'rgba(255,255,255,.07)'; g.lineWidth = 1;
+            for (let k = 0.45; k < 1; k += 0.09) { g.beginPath(); g.arc(0, 0, rr * k, 0, Math.PI * 2); g.stroke(); }
+            g.fillStyle = pal(0.3, 1); g.beginPath(); g.arc(0, 0, rr * 0.34, 0, Math.PI * 2); g.fill();
+          }
+          // блик винила и отверстие в центре
+          const sh = g.createLinearGradient(-rr, -rr, rr, rr);
+          sh.addColorStop(0.3, 'rgba(255,255,255,0)'); sh.addColorStop(0.5, `rgba(255,255,255,${0.1 + loud * 0.08})`); sh.addColorStop(0.7, 'rgba(255,255,255,0)');
+          g.fillStyle = sh; g.fillRect(-rr, -rr, rr * 2, rr * 2);
+          g.restore();
+          g.fillStyle = 'rgba(0,0,0,.55)'; g.beginPath(); g.arc(cx, cy, Math.max(2, rr * 0.07), 0, Math.PI * 2); g.fill();
+          g.strokeStyle = pal(0.5, 0.35); g.lineWidth = 1.5; g.beginPath(); g.arc(cx, cy, rr + 1, 0, Math.PI * 2); g.stroke();
+        } else if (st === 'sparks') {
+          const avg = (a, b) => { a = Math.floor(a); b = Math.floor(b); let s = 0; for (let i = a; i < b; i++) s += vals[i]; return s / Math.max(1, b - a); };
+          const bass = avg(0, n / 6), mid = avg(n / 6, n / 2), hi = avg(n / 2, n);
+          // свечение у «земли» — дышит с басами
+          const gl = g.createLinearGradient(0, H, 0, H * 0.4);
+          gl.addColorStop(0, pal(0.4, 0.12 + bass * 0.3)); gl.addColorStop(1, pal(0.4, 0));
+          g.fillStyle = gl; g.fillRect(0, 0, W_, H);
+          // новые огоньки: место по ширине = частота (басы слева, верха справа)
+          const born = an ? Math.round(bass * 7 + mid * 4 + hi * 3) : 2;
+          for (let k = 0; k < born && sparks.length < 260; k++) {
+            const t = Math.random(), v = vals[Math.min(n - 1, Math.floor(t * n))];
+            sparks.push({ x: t * W_, y: H + 2, vx: (Math.random() - 0.5) * 0.7, vy: -(0.5 + Math.random() * 0.9 + v * 3.2), r: 0.8 + Math.random() * 1.8 + v * 1.4, life: 1, fade: 0.008 + Math.random() * 0.012, t, wob: Math.random() * 6 });
+          }
+          g.globalCompositeOperation = 'lighter';
+          sparks = sparks.filter((p) => {
+            p.wob += 0.08; p.x += p.vx + Math.sin(p.wob) * 0.25; p.y += p.vy; p.vy *= 0.992; p.life -= p.fade;
+            if (p.life <= 0 || p.y < -6) return false;
+            const a = Math.min(1, p.life * 1.4);
+            if (o.glow) { g.shadowColor = pal(p.t, a); g.shadowBlur = 10; }
+            g.fillStyle = pal(p.t, a * 0.9);
+            g.beginPath(); g.arc(p.x, p.y, p.r * (0.6 + p.life * 0.4), 0, Math.PI * 2); g.fill();
+            return true;
+          });
+          g.globalCompositeOperation = 'source-over';
+        } else if (st === 'ribbons') {
+          // тонкие струящиеся линии, как шёлк: каждая чуть сдвинута по фазе, размах — от громкости своей полосы частот
+          const avg = (a, b) => { a = Math.floor(a); b = Math.floor(b); let s = 0; for (let i = a; i < b; i++) s += vals[i]; return s / Math.max(1, b - a); };
+          const LINES = 9, mid = H / 2, steps = Math.max(40, Math.round(W_ / 5));
+          for (let k = 0; k < LINES; k++) {
+            const e = Math.min(1, avg(Math.floor((k / LINES) * n), Math.floor(((k + 1) / LINES) * n)) * 1.6);
+            const A = H * (0.06 + e * 0.36), t = k / (LINES - 1), ph = phase * (0.9 + t * 0.6) + k * 0.45;
+            g.beginPath();
+            for (let s = 0; s <= steps; s++) {
+              const x = s / steps, env = 0.35 + 0.65 * Math.sin(Math.PI * x);
+              g.lineTo(x * W_, mid + A * env * Math.sin(x * Math.PI * 2.2 + ph) * Math.cos(x * Math.PI * 0.9 - ph * 0.6));
+            }
+            glow(pal(t, 0.6), 8);
+            g.strokeStyle = pal(t, 0.25 + 0.6 * (1 - Math.abs(t - 0.5) * 2) * 0.6 + e * 0.3);
+            g.lineWidth = 1.1 + e * 1.2; g.lineJoin = 'round'; g.stroke();
+          }
         }
         g.shadowBlur = 0;
       };
       frame();
-      return { destroy: () => cancelAnimationFrame(raf) };
+      return { destroy: () => { cancelAnimationFrame(raf); offMedia(); offReset(); } };
+    },
+  });
+
+  /* ===================== КНОПКА: свой сценарий одним нажатием ===================== */
+  // Действия выполняются по порядку. Типы и их параметр v:
+  //   music: play | pause | toggle | next     volume: 0…100 (%)        open: путь или ссылка (+ name)
+  //   pomodoro: focus | break | stop          timer: минуты             dnd: on | off («Не беспокоить» островка)
+  W.ACTIONS = {
+    music: { label: L('Музыка', 'Music'), def: 'play', choices: [['play', L('Включить', 'Play')], ['pause', L('Пауза', 'Pause')], ['toggle', L('Пуск / пауза', 'Play / pause')], ['next', L('Следующий трек', 'Next track')]] },
+    volume: { label: L('Громкость', 'Volume'), def: 40, unit: '%', min: 0, max: 100 },
+    open: { label: L('Открыть', 'Open'), def: '' },
+    pomodoro: { label: L('Помодоро', 'Pomodoro'), def: 'break', choices: [['focus', L('Начать фокус', 'Start focus')], ['break', L('Начать перерыв', 'Start break')], ['stop', L('Остановить', 'Stop')]] },
+    timer: { label: L('Таймер', 'Timer'), def: 15, unit: L('мин', 'min'), min: 1, max: 600 },
+    dnd: { label: L('Не беспокоить', 'Do not disturb'), def: 'on', choices: [['on', L('Включить', 'On')], ['off', L('Выключить', 'Off')]] },
+  };
+  // запись в localStorage + событие для своего же окна (storage приходит только в другие окна)
+  const putLocal = (key, value) => {
+    const old = localStorage.getItem(key);
+    if (value == null) localStorage.removeItem(key); else localStorage.setItem(key, value);
+    window.dispatchEvent(new StorageEvent('storage', { key, oldValue: old, newValue: value }));
+  };
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  W.runActions = async (list) => {
+    const cfg = await window.api.getConfig();
+    let opened = false;
+    for (const a of list || []) {
+      try {
+        if (a.type === 'music') {
+          if (a.v !== 'play') { window.api.mediaCmd(a.v); continue; }
+          // «включить»: если программу только что открыли — ждём, пока появится её плеер (до 12 с)
+          for (let i = 0; i < (opened ? 12 : 1); i++) {
+            if (W.bus.last.media?.status === 'Playing') break;
+            window.api.mediaCmd('play');
+            if (opened) await sleep(1000);
+          }
+        } else if (a.type === 'volume') {
+          await window.api.volume('set ' + (Math.max(0, Math.min(100, +a.v || 0)) / 100).toFixed(2));
+        } else if (a.type === 'open' && a.v) {
+          window.api.launch(a.v); opened = true;
+          await sleep(600);
+        } else if (a.type === 'pomodoro') {
+          const w = cfg.widgets?.find((x) => x.type === 'pomodoro'); if (!w) continue;
+          const o = { work: 25, rest: 5, longRest: 15, ...w.options };
+          const mode = a.v === 'focus' ? 'work' : 'rest', total = 60 * (mode === 'work' ? o.work : o.rest);
+          putLocal(`${w.id}:timer`, JSON.stringify(a.v === 'stop' ? { mode: 'work', left: 60 * o.work, running: false, endAt: 0 } : { mode, left: total, running: true, endAt: Date.now() + total * 1000 }));
+        } else if (a.type === 'timer') {
+          const sec = Math.round(Math.max(1, +a.v || 1) * 60);
+          putLocal('island:qtimer', JSON.stringify({ endAt: Date.now() + sec * 1000, total: sec, label: a.label || '' }));
+        } else if (a.type === 'dnd') {
+          putLocal('island:dnd', a.v === 'off' ? '0' : '1');
+        }
+      } catch (e) { console.error('action', a, e); }
+    }
+  };
+  W.actionText = (a) => {
+    const d = W.ACTIONS[a.type]; if (!d) return '';
+    if (d.choices) return `${d.label}: ${(d.choices.find((c) => c[0] === a.v) || d.choices[0])[1].toLowerCase()}`;
+    if (a.type === 'open') return `${d.label}: ${a.name || a.v || '…'}`;
+    return `${d.label}: ${a.v}${d.unit === '%' ? '%' : ' ' + d.unit}`;
+  };
+  const BTN_COLORS = {
+    accent: 'linear-gradient(145deg, color-mix(in srgb, var(--accent) 92%, #fff), color-mix(in srgb, var(--accent) 70%, #000))',
+    sunset: 'linear-gradient(145deg, #ff6a88, #ff9f43)', ocean: 'linear-gradient(145deg, #22d3c5, #4f6bff)',
+    aurora: 'linear-gradient(145deg, #3ef0a0, #8b5cff)', night: 'linear-gradient(145deg, #3b3f72, #151628)', none: 'none',
+  };
+  W.define('action', {
+    name: L('Кнопка', 'Button'), icon: '✨', desc: L('Свой сценарий одним нажатием: музыка, громкость, программа, таймер', 'Your own one-click scene: music, volume, app, timer'),
+    sizes: [[2, 2], [2, 1]],
+    defaults: { title: L('Отдых', 'Break'), emoji: '☕', color: 'accent', actions: [{ type: 'music', v: 'play' }, { type: 'volume', v: 40 }, { type: 'pomodoro', v: 'break' }] },
+    options: [
+      { key: 'title', label: L('Подпись', 'Label'), type: 'text' },
+      { key: 'emoji', label: L('Значок (эмодзи)', 'Icon (emoji)'), type: 'text' },
+      { key: 'color', label: L('Цвет', 'Color'), type: 'swatches', choices: [
+        ['accent', L('Акцент темы', 'Theme accent'), 'var(--acc)'], ['sunset', L('Закат', 'Sunset'), BTN_COLORS.sunset], ['ocean', L('Океан', 'Ocean'), BTN_COLORS.ocean],
+        ['aurora', L('Сияние', 'Aurora'), BTN_COLORS.aurora], ['night', L('Ночь', 'Night'), BTN_COLORS.night], ['none', L('Как карточка', 'Card'), 'linear-gradient(135deg,#555,#222)'],
+      ] },
+      { key: 'actions', label: L('Что делает (по порядку)', 'What it does (in order)'), type: 'actions' },
+    ],
+    mount(el, ctx) {
+      const o = ctx.options;
+      el.innerHTML = `<button class="ab-btn"><span class="ab-emoji"></span><span class="ab-title"></span><span class="ab-sub"></span></button>`;
+      const b = q(el, '.ab-btn');
+      b.style.background = BTN_COLORS[o.color] || BTN_COLORS.accent;
+      b.classList.toggle('plain', o.color === 'none');
+      q(el, '.ab-emoji').textContent = (o.emoji || '').trim() || '✨';
+      q(el, '.ab-title').textContent = o.title || '';
+      const list = o.actions || [];
+      b.title = list.map(W.actionText).join('\n') || L('Добавьте действия в настройках виджета', 'Add actions in the widget settings');
+      const sub = q(el, '.ab-sub');
+      sub.textContent = list.length ? '' : L('Нет действий', 'No actions');
+      let busy = false, subT = 0;
+      b.onclick = async () => {
+        if (ctx.preview || busy || !list.length) return;
+        busy = true; b.classList.add('run');
+        await W.runActions(list);
+        b.classList.remove('run'); b.classList.add('done');
+        sub.textContent = '✓ ' + L('Готово', 'Done');
+        clearTimeout(subT); subT = setTimeout(() => { b.classList.remove('done'); sub.textContent = ''; tick(); }, 1600);
+        busy = false;
+      };
+      // запущенный кнопкой таймер виден прямо на ней; без островка она сама скажет, что время вышло
+      const tick = () => {
+        if (b.classList.contains('done')) return;
+        let q2 = null; try { q2 = JSON.parse(localStorage.getItem('island:qtimer')); } catch {}
+        const has = list.some((a) => a.type === 'timer');
+        if (has && q2) {
+          const left = Math.ceil((q2.endAt - Date.now()) / 1000);
+          if (left > 0) { sub.textContent = '⏱ ' + W.fmtTime(left); return; }
+          if (!W.islandAlive?.()) {
+            putLocal('island:qtimer', null);
+            if (Date.now() - q2.endAt < 10 * 60000) { W.chime?.(); try { new Notification(L('Таймер закончился', 'Timer is up'), { body: o.title || '' }); } catch {} }
+          }
+        }
+        if (list.length) sub.textContent = '';
+      };
+      const t = ctx.preview ? 0 : setInterval(tick, 1000);
+      return { destroy: () => { clearInterval(t); clearTimeout(subT); } };
+    },
+  });
+
+  /* ===================== ЭКВАЛАЙЗЕР: настоящий, меняет звук всего ПК (через Equalizer APO) ===================== */
+  window.api.on?.('eq', (st) => W.bus.emit('eq', st));
+  const EQ_F = ['31', '62', '125', '250', '500', '1k', '2k', '4k', '8k', '16k'];
+  const EQ_PRESETS = {
+    flat: [L('Ровно', 'Flat'), [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]],
+    bass: [L('Больше басов', 'Bass boost'), [6, 5.5, 4.5, 2.5, 0.5, 0, 0, 0, 0, 0]],
+    treble: [L('Больше высоких', 'Treble boost'), [0, 0, 0, 0, 0, 0.5, 2, 3.5, 4.5, 5]],
+    voice: [L('Голос и подкасты', 'Voice & podcasts'), [-4, -3, -1.5, 0.5, 2.5, 3.5, 3.5, 2, 0.5, -1]],
+    rock: [L('Рок', 'Rock'), [4.5, 3.5, 2, 0, -1, -0.5, 1, 2.5, 3.5, 4]],
+    electronic: [L('Электроника', 'Electronic'), [5, 4, 2, 0, -1.5, 0, 1, 2.5, 3.5, 4.5]],
+    classical: [L('Классика', 'Classical'), [3, 2.5, 1.5, 0.5, 0, 0, -0.5, 0.5, 2, 3]],
+    night: [L('Тихо ночью', 'Late night'), [4, 3.5, 2, 0.5, 0, 0, 0.5, 1.5, 2.5, 3]],
+  };
+  const eqMatch = (b) => Object.keys(EQ_PRESETS).find((k) => EQ_PRESETS[k][1].every((v, i) => v === (+b[i] || 0))) || 'custom';
+  W.define('equalizer', {
+    name: L('Эквалайзер', 'Equalizer'), icon: '🎛️', desc: L('Настоящий: меняет звук всего ПК — басы, голос, верха', 'A real one: changes the sound of the whole PC'),
+    sizes: [[4, 2], [6, 2]],
+    defaults: { enabled: true, preset: 'flat', bands: EQ_PRESETS.flat[1] },
+    options: [
+      { key: 'enabled', label: L('Включён', 'On'), type: 'toggle' },
+      { key: 'preset', label: L('Настройка', 'Preset'), type: 'select', choices: [...Object.entries(EQ_PRESETS).map(([k, [l]]) => [k, l]), ['custom', L('Своя', 'Custom')]] },
+    ],
+    mount(el, ctx) {
+      el.innerHTML = `<div class="eq-head"><b>${L('Эквалайзер', 'Equalizer')}</b><select class="eq-pre"></select><button class="eq-pow" title="${L('Включить / выключить', 'On / off')}">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 3v8"/><path d="M6.3 6.8a8 8 0 1 0 11.4 0"/></svg></button></div>
+        <div class="eq-body"><svg class="eq-curve" preserveAspectRatio="none"><path class="ln"/></svg><div class="eq-zero"></div>
+          <div class="eq-bands">${EQ_F.map((f, i) => `<div class="eq-b" data-i="${i}"><div class="eq-track"><i class="eq-fill"></i><span class="eq-knob"><em></em></span></div><small>${f}</small></div>`).join('')}</div></div>
+        <div class="eq-setup" hidden></div><div class="eq-warn" hidden></div>`;
+      const pre = q(el, '.eq-pre'), pow = q(el, '.eq-pow'), setup = q(el, '.eq-setup'), warn = q(el, '.eq-warn'), curve = q(el, '.eq-curve');
+      pre.innerHTML = [...Object.entries(EQ_PRESETS).map(([k, [l]]) => [k, l]), ['custom', L('Своя', 'Custom')]].map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join('');
+      const bandEls = [...el.querySelectorAll('.eq-b')];
+      let o = ctx.options, bands = (o.bands || EQ_PRESETS.flat[1]).slice(0, 10), on = o.enabled !== false;
+      while (bands.length < 10) bands.push(0);
+
+      const pct = (g) => ((12 - g) / 24) * 100;   // +12 dB — верх, −12 — низ
+      const draw = () => {
+        el.classList.toggle('off', !on); pow.classList.toggle('on', on);
+        pre.value = eqMatch(bands) === 'custom' ? 'custom' : eqMatch(bands);
+        bandEls.forEach((b, i) => {
+          const g = bands[i], y = pct(g);
+          q(b, '.eq-knob').style.top = y + '%';
+          q(b, '.eq-knob em').textContent = (g > 0 ? '+' : '') + g;
+          const f = q(b, '.eq-fill'); f.style.top = Math.min(y, 50) + '%'; f.style.bottom = (100 - Math.max(y, 50)) + '%';
+        });
+        // плавная кривая через ручки — видно «форму» звука
+        const r = curve.getBoundingClientRect(); if (!r.width) return;
+        curve.setAttribute('viewBox', `0 0 ${r.width} ${r.height}`);
+        const pts = bandEls.map((b, i) => { const tr = q(b, '.eq-track').getBoundingClientRect(); return [tr.left - r.left + tr.width / 2, tr.top - r.top + (pct(bands[i]) / 100) * tr.height]; });
+        let d = `M0 ${pts[0][1]} L${pts[0][0]} ${pts[0][1]}`;
+        for (let i = 0; i < pts.length - 1; i++) { const mx = (pts[i][0] + pts[i + 1][0]) / 2; d += ` C${mx} ${pts[i][1]} ${mx} ${pts[i + 1][1]} ${pts[i + 1][0]} ${pts[i + 1][1]}`; }
+        d += ` L${r.width} ${pts[pts.length - 1][1]}`;
+        q(curve, '.ln').setAttribute('d', d);
+      };
+      // пока тянут — применяем сразу (не чаще раза в 80 мс), сохраняем в настройки — когда отпустили
+      let liveT = 0, liveAt = 0;
+      const live = () => {
+        if (ctx.preview) return;
+        clearTimeout(liveT);
+        const go = () => { liveAt = Date.now(); window.api.eqLive({ enabled: on, bands }).then(showStatus).catch(() => {}); };
+        if (Date.now() - liveAt > 80) go(); else liveT = setTimeout(go, 80);
+      };
+      const save = () => { if (!ctx.preview) ctx.save({ bands: [...bands], preset: eqMatch(bands), enabled: on }); };
+      let saveT = 0;
+      const saveSoon = () => { clearTimeout(saveT); saveT = setTimeout(save, 500); };
+
+      bandEls.forEach((b, i) => {
+        const tr = q(b, '.eq-track');
+        const setFromY = (y) => {
+          const r = tr.getBoundingClientRect();
+          const g = Math.round((12 - ((y - r.top) / r.height) * 24) * 2) / 2;   // шаг 0,5 дБ
+          const v = Math.max(-12, Math.min(12, Math.abs(g) < 0.75 ? 0 : g));   // у нуля «прилипает»
+          if (v !== bands[i]) { bands[i] = v; draw(); live(); }
+        };
+        tr.addEventListener('pointerdown', (e) => {
+          if (ctx.preview) return;
+          e.preventDefault(); try { tr.setPointerCapture(e.pointerId); } catch {} b.classList.add('drag'); setFromY(e.clientY);
+          const move = (ev) => setFromY(ev.clientY);
+          const up = () => { tr.removeEventListener('pointermove', move); b.classList.remove('drag'); save(); };
+          tr.addEventListener('pointermove', move);
+          tr.addEventListener('pointerup', up, { once: true });
+          tr.addEventListener('pointercancel', up, { once: true });
+        });
+        tr.addEventListener('dblclick', () => { if (ctx.preview) return; bands[i] = 0; draw(); live(); save(); });
+        tr.addEventListener('wheel', (e) => {
+          if (ctx.preview) return;
+          e.preventDefault();
+          bands[i] = Math.max(-12, Math.min(12, bands[i] + (e.deltaY < 0 ? 1 : -1)));
+          draw(); live(); saveSoon();
+        }, { passive: false });
+        b.title = `${EQ_F[i]} ${L('Гц', 'Hz')} · ${L('колесо — ±1 дБ, двойной щелчок — в ноль', 'wheel ±1 dB, double-click resets')}`;
+      });
+      pre.onchange = () => {
+        if (pre.value === 'custom') return;
+        bands = [...EQ_PRESETS[pre.value][1]]; draw(); live(); save();
+      };
+      pow.onclick = () => { on = !on; draw(); live(); save(); };
+
+      // Equalizer APO не установлен — объясняем, что это и как поставить
+      const showStatus = (st) => {
+        if (!st) return;
+        el.classList.toggle('no-apo', !st.found);
+        setup.hidden = st.found;
+        warn.hidden = !st.error;
+        warn.textContent = st.error === 'perm' ? L('Нет прав на запись в папку Equalizer APO — переустановите его', 'No permission to write to the Equalizer APO folder — reinstall it')
+          : st.error ? L('Equalizer APO: ', 'Equalizer APO: ') + st.error : '';
+      };
+      setup.innerHTML = `<div class="eq-s-t">${L('Нужен бесплатный Equalizer APO', 'Needs the free Equalizer APO')}</div>
+        <div class="eq-s-d">${L('Windows не даёт программам менять звук напрямую — это делает драйвер Equalizer APO. Поставьте его один раз:', 'Windows doesn’t let apps change the sound directly — the Equalizer APO driver does. Install it once:')}
+          <ol><li>${L('Скачайте и установите', 'Download and install it')}</li><li>${L('В конце отметьте устройства: наушники, динамики', 'At the end tick your devices: headphones, speakers')}</li><li>${L('Перезагрузите ПК', 'Restart the PC')}</li></ol></div>
+        <div class="eq-s-b"><button class="get">${L('Скачать', 'Download')}</button><button class="re">${L('Проверить снова', 'Check again')}</button></div>`;
+      q(setup, '.get').onclick = () => window.api.launch('https://sourceforge.net/projects/equalizerapo/');
+      let recheckT = 0;
+      const recheck = () => window.api.eqStatus(true).then((st) => { showStatus(st); if (!st.found) { clearTimeout(recheckT); recheckT = setTimeout(recheck, 30000); } }).catch(() => {});
+      q(setup, '.re').onclick = recheck;
+      const offEq = ctx.preview ? () => {} : W.bus.on('eq', showStatus);   // ошибки записи присылает main
+      if (!ctx.preview) window.api.eqStatus(false).then((st) => { showStatus(st); if (!st.found) recheckT = setTimeout(recheck, 30000); }).catch(() => {});
+
+      const ro = new ResizeObserver(draw); ro.observe(el);
+      draw();
+      return {
+        update(opts) {
+          o = opts;
+          // в редакторе выбрали настройку — берём её полосы; иначе — сохранённые
+          if (opts.preset && opts.preset !== 'custom' && opts.preset !== eqMatch(opts.bands || [])) bands = [...EQ_PRESETS[opts.preset][1]], save();
+          else bands = (opts.bands || bands).slice(0, 10);
+          on = opts.enabled !== false;
+          draw();
+        },
+        destroy() { ro.disconnect(); offEq(); clearTimeout(liveT); clearTimeout(saveT); clearTimeout(recheckT); },
+      };
     },
   });
 })();

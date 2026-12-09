@@ -252,6 +252,16 @@ input[type="range"]:active::-webkit-slider-thumb { transform: scale(1.18); }
 .l-row .ph { background: var(--acc); display: grid; place-items: center; font-size: 11px; font-weight: 600; color: #fff; }
 .l-row input { flex: 1; min-width: 0; background: none; border: 0; outline: none; padding: 4px; }
 .row .btn.small { flex: 1; }
+/* сценарий «Кнопки» */
+.ac-list { display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; }
+.ac-row { display: flex; align-items: center; gap: 7px; background: rgba(255, 255, 255, .035); border: 1px solid var(--line); border-radius: 8px; padding: 4px 4px 4px 8px; min-height: 36px; }
+.ac-row > b { width: 18px; height: 18px; flex: none; border-radius: 50%; background: var(--acc); color: #fff; font-size: 10.5px; font-weight: 600; display: grid; place-items: center; }
+.ac-row .ac-k { width: 92px; flex: none; font-size: 12.5px; }
+.ac-row .inp.p { flex: 1; min-width: 0; padding: 4px 8px; height: 28px; }
+.ac-row .p-num { flex: 1; display: flex; align-items: center; gap: 6px; } .ac-row .p-num small { color: var(--faint); font-size: 11px; }
+.ac-row .p-open { flex: 1; min-width: 0; font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ac-empty { color: var(--faint); font-size: 12px; padding: 6px 2px; }
+.open-form { margin-top: 8px; } .open-form .inp.url { flex: 2; min-width: 0; }
 
 /* ---------- инспектор ---------- */
 .insp-head { display: flex; align-items: center; gap: 14px; padding: 20px; border-bottom: 1px solid var(--line); }
@@ -291,3 +301,4 @@ input[type="range"]:active::-webkit-slider-thumb { transform: scale(1.18); }
 .howto summary { cursor: pointer; color: var(--acc2, var(--acc)); }
 .howto p { margin: 8px 0 0; line-height: 1.5; }
 .note.tip { margin: 0; padding: 12px 20px; border-bottom: 1px solid var(--line); }
+.ac-add .add-k { flex: 1; min-width: 0; } .row.ac-add .btn.small.try { flex: none; white-space: nowrap; padding: 0 12px; }

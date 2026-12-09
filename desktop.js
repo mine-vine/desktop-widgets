@@ -167,7 +167,56 @@ function isSunk(win) {
   return x === host;
 }
 
+// ---------- островок: клавиша вызова и полноэкранные программы ----------
+// Клавишу опрашиваем (GetAsyncKeyState), а не ставим системный перехватчик клавиатуры:
+// перехватчики антивирусы и античиты принимают за кейлоггер.
+const GetAsyncKeyState = fn('GetAsyncKeyState', 'short', ['int']);
+const GetForegroundWindow = fn('GetForegroundWindow', 'intptr_t', []);
+const IsZoomed = fn('IsZoomed', 'bool', ['intptr_t']);
+const MONITORINFO = koffi.struct('MONITORINFO', { cbSize: 'uint32', rcMonitor: RECT, rcWork: RECT, dwFlags: 'uint32' });
+const MonitorFromWindow = fn('MonitorFromWindow', 'intptr_t', ['intptr_t', 'uint32']);
+const GetMonitorInfoW = fn('GetMonitorInfoW', 'bool', ['intptr_t', koffi.inout(koffi.pointer(MONITORINFO))]);
+
+const SetForegroundWindow = fn('SetForegroundWindow', 'bool', ['intptr_t']);
+const keyDown = (vk) => (GetAsyncKeyState(vk) & 0x8000) !== 0;
+// окно, в котором пользователь работал, — чтобы вернуть ему фокус после ввода в островке
+const foreground = () => GetForegroundWindow();
+const setForeground = (h) => !!h && IsWindow(h) && SetForegroundWindow(h);
+// зажата ли какая-нибудь клавиша или кнопка мыши, кроме перечисленных (тогда это сочетание, а не одиночное нажатие)
+function otherKeyDown(except) {
+  for (let vk = 0x01; vk <= 0xfe; vk++) {
+    if (vk === 0x07 || except.includes(vk)) continue;
+    if (keyDown(vk)) return true;
+  }
+  return false;
+}
+// впереди программа во весь экран (игра, видео, презентация) — не развёрнутое окно и не рабочий стол
+function foregroundFullscreen() {
+  const h = GetForegroundWindow();
+  if (!h || IsZoomed(h)) return false;
+  const buf = Buffer.alloc(512), n = GetClassNameW(h, buf, 256);
+  if (['Progman', 'WorkerW', 'Shell_TrayWnd', 'Shell_SecondaryTrayWnd'].includes(buf.toString('utf16le', 0, n * 2))) return false;
+  const r = {};
+  if (!GetWindowRect(h, r)) return false;
+  const mi = { cbSize: koffi.sizeof(MONITORINFO), rcMonitor: {}, rcWork: {}, dwFlags: 0 };
+  if (!GetMonitorInfoW(MonitorFromWindow(h, 2), mi)) return false;
+  const m = mi.rcMonitor;
+  return r.left <= m.left && r.top <= m.top && r.right >= m.right && r.bottom >= m.bottom;
+}
+
 // окно обоев Wallpaper Engine: WPEDesktopDX11Window (сцены, видео), WPEDesktopCEFWindow (веб) и т.п.
 const WE_WINDOW = /^WPEDesktop.*Window$/;
 
-module.exports = { WE_WINDOW, attach, detach, isAttached, findDesktopHost, setRegion, hasWindowClass, own, disown, isOwned, sink, isSunk, setCaptureExcluded };
+// буфер обмена (история в островке): номер версии меняется при каждом копировании — читаем содержимое только тогда.
+// Менеджеры паролей помечают скопированное особыми форматами «не сохранять в историю» — такое пропускаем.
+const GetClipboardSequenceNumber = fn('GetClipboardSequenceNumber', 'uint32', []);
+const RegisterClipboardFormatW = fn('RegisterClipboardFormatW', 'uint32', ['str16']);
+const IsClipboardFormatAvailable = fn('IsClipboardFormatAvailable', 'bool', ['uint32']);
+let privateFormats = null;
+const clipSeq = () => GetClipboardSequenceNumber();
+const clipPrivate = () => {
+  privateFormats ||= ['ExcludeClipboardContentFromMonitorProcessing', 'Clipboard Viewer Ignore', 'CanIncludeInClipboardHistory'].map((n) => RegisterClipboardFormatW(n));
+  return privateFormats.some((f) => f && IsClipboardFormatAvailable(f));
+};
+
+module.exports = { WE_WINDOW, clipSeq, clipPrivate, keyDown, otherKeyDown, foregroundFullscreen, foreground, setForeground, attach, detach, isAttached, findDesktopHost, setRegion, hasWindowClass, own, disown, isOwned, sink, isSunk, setCaptureExcluded };

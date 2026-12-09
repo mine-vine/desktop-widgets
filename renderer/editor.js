@@ -327,13 +327,54 @@
         };
         return field(o.label, el);
       }
+      case 'actions': {
+        // сценарий «Кнопки»: список действий по порядку, у каждого — свой параметр
+        const items = v || [], A = W.ACTIONS;
+        const param = (a) => {
+          const d = A[a.type];
+          if (d.choices) return `<select class="inp p">${d.choices.map(([cv, cl]) => `<option value="${esc(cv)}" ${cv === a.v ? 'selected' : ''}>${esc(cl)}</option>`).join('')}</select>`;
+          if (a.type === 'open') return `<span class="p-open" title="${esc(a.v || '')}">${esc(a.name || a.v || L('не выбрано', 'not set'))}</span>`;
+          return `<span class="p-num"><input class="inp p" type="number" min="${d.min}" max="${d.max}" value="${esc(String(a.v ?? d.def))}"><small>${esc(d.unit)}</small></span>`;
+        };
+        const el = h(`<div><div class="ac-list">${items.map((a, i) => A[a.type] ? `<div class="ac-row" data-i="${i}"><b>${i + 1}</b><span class="ac-k">${esc(A[a.type].label)}</span>${param(a)}
+            <button class="x-btn up" title="${L('Выше', 'Move up')}">↑</button><button class="x-btn del" title="${L('Убрать', 'Remove')}">×</button></div>` : '').join('') || `<div class="ac-empty">${L('Пока ничего — добавьте первое действие', 'Nothing yet — add the first action')}</div>`}</div>
+          <div class="row ac-add"><select class="inp add-k"><option value="">${L('+ Добавить действие…', '+ Add an action…')}</option>${Object.entries(A).map(([k, d]) => `<option value="${k}">${esc(d.label)}</option>`).join('')}</select>
+            <button class="btn small try" ${items.length ? '' : 'disabled'} title="${L('Выполнить сценарий сейчас', 'Run the scene now')}">▶ ${L('Проверить', 'Try')}</button></div>
+          <div class="open-form" hidden><div class="row"><button class="btn small file">${L('Программа', 'App')}</button><button class="btn small dir">${L('Папка', 'Folder')}</button><input class="inp url" placeholder="https://…"><button class="btn small primary ok">OK</button></div></div></div>`);
+        const save = (arr) => set(arr, true);
+        const patch = (i, p) => save(items.map((a, k) => (k === i ? { ...a, ...p } : a)));
+        el.querySelectorAll('.ac-row').forEach((row) => {
+          const i = +row.dataset.i, a = items[i], d = A[a.type], p = $('.p', row);
+          if (p) p.onchange = () => patch(i, { v: d.choices ? p.value : Math.max(d.min, Math.min(d.max, Math.round(+p.value || d.def))) });
+          $('.del', row).onclick = () => save(items.filter((_, k) => k !== i));
+          $('.up', row).onclick = () => { if (!i) return; const arr = [...items]; [arr[i - 1], arr[i]] = [arr[i], arr[i - 1]]; save(arr); };
+        });
+        const form = $('.open-form', el), addK = $('.add-k', el);
+        addK.onchange = () => {
+          const k = addK.value; if (!k) return;
+          if (k === 'open') { form.hidden = false; addK.value = ''; return; }
+          save([...items, { type: k, v: A[k].def }]);
+        };
+        const addOpen = async (kind) => { const r = await api.pickLaunch(kind); if (r) save([...items, { type: 'open', v: r.target, name: r.name }]); };
+        $('.file', el).onclick = () => addOpen('file'); $('.dir', el).onclick = () => addOpen('folder');
+        $('.ok', el).onclick = () => {
+          let url = $('.url', el).value.trim(); if (!url) return;
+          if (!/^[a-z][\w+.-]*:/i.test(url)) url = 'https://' + url;
+          let name; try { name = new URL(url).hostname.replace(/^www\./, '') || url; } catch { name = url; }
+          save([...items, { type: 'open', v: url, name }]);
+        };
+        $('.url', el).onkeydown = (e) => { if (e.key === 'Enter') $('.ok', el).click(); };
+        $('.try', el).onclick = () => { W.runActions(items); toast(L('Сценарий запущен', 'Scene started')); };
+        return field(o.label, el);
+      }
       case 'events': {
         // свои события: название, дата, время (пусто = весь день), повтор
         const items = v || [];
         const today = new Date(), iso = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
         const el = h(`<div><div class="ev-rows">${items.map((x, i) => `<div class="ev-row" data-i="${i}"><i style="background:${esc(x.color || 'var(--acc)')}"></i>
-            <span class="t"><b>${esc(x.title)}</b><small>${esc(fmtEventWhen(x))}</small></span><button class="x-btn del" title="${L('Удалить', 'Delete')}">×</button></div>`).join('')}</div>
+            <span class="t"><b>${esc(x.title)}</b><small>${esc(fmtEventWhen(x))}${x.link ? ` · <span title="${esc(x.link)}">🔗 ${L('созвон', 'call')}</span>` : ''}</small></span><button class="x-btn del" title="${L('Удалить', 'Delete')}">×</button></div>`).join('')}</div>
           <div class="ev-form"><input class="inp nm" placeholder="${L('Например: День рождения мамы', 'e.g. Mom’s birthday')}" maxlength="80">
+            <input class="inp lk" type="url" spellcheck="false" placeholder="${L('Ссылка на созвон (необязательно)', 'Meeting link (optional)')}" title="${L('Zoom, Google Meet, Teams, Телемост — любая ссылка. За 5 минут до начала островок покажет кнопку «Подключиться»', 'Zoom, Google Meet, Teams — any link. 5 minutes before the start the island shows a Join button')}">
             <div class="row"><input class="inp dt" type="date" value="${iso}"><input class="inp tm" type="time" title="${L('Пусто — на весь день', 'Empty = all day')}"></div>
             <div class="row"><select class="inp rp"><option value="none">${L('Не повторять', 'Does not repeat')}</option><option value="weekly">${L('Каждую неделю', 'Weekly')}</option><option value="monthly">${L('Каждый месяц', 'Monthly')}</option><option value="yearly">${L('Каждый год', 'Yearly')}</option></select>
             <button class="btn small primary add">${L('Добавить', 'Add')}</button></div></div></div>`);
@@ -341,10 +382,13 @@
         $('.add', el).onclick = () => {
           const title = $('.nm', el).value.trim(), date = $('.dt', el).value;
           if (!title || !date) { toast(L('Укажите название и дату', 'Enter a name and a date')); return; }
-          set([...items, { id: W.uid(), title, date, time: $('.tm', el).value || '', repeat: $('.rp', el).value }]
+          let link = $('.lk', el).value.trim();
+          if (link && !/^https?:\/\//i.test(link)) link = /^[\w-]+(\.[\w-]+)+\//.test(link) ? 'https://' + link : '';   // «zoom.us/j/…» без https — допишем
+          if ($('.lk', el).value.trim() && !link) { toast(L('Ссылка должна начинаться с https://', 'The link must start with https://')); return; }
+          set([...items, { id: W.uid(), title, date, time: $('.tm', el).value || '', repeat: $('.rp', el).value, ...(link ? { link } : {}) }]
             .sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time)), true);
         };
-        $('.nm', el).onkeydown = (e) => { if (e.key === 'Enter') $('.add', el).click(); };
+        $('.nm', el).onkeydown = $('.lk', el).onkeydown = (e) => { if (e.key === 'Enter') $('.add', el).click(); };
         return field(o.label, el, items.length ? String(items.length) : '');
       }
       case 'feeds': {
@@ -472,8 +516,19 @@
     c.appendChild(rangeField(L('Размер виджетов', 'Widget size'), t.scale || 1, { min: 0.7, max: 1.4, step: 0.05, fmt: (v) => Math.round(v * 100) + '%' }, (v) => patchTheme({ scale: v })));
     c.appendChild(toggleField(L('Тонкая рамка', 'Thin border'), t.border !== false, (v) => patchTheme({ border: v })));
     c.appendChild(toggleField(L('Неоновое свечение', 'Neon glow'), !!t.glow, (v) => patchTheme({ glow: v })));
+    // островок сверху экрана (main.js: syncIsland)
+    const isl = { enabled: false, key: 'ralt', ...cfg.island }, app = $('.app', el);
+    const patchIsland = (p) => commit({ ...cfg, island: { ...cfg.island, ...p } }, { theme: true });   // только то, что выбрали: умолчания живут в коде
+    app.appendChild(toggleField(L('Островок сверху экрана', 'Top-of-screen island'), isl.enabled, (v) => patchIsland({ enabled: v })));
+    if (isl.enabled) {
+      app.appendChild(selectField(L('Клавиша вызова', 'Hotkey'), isl.key, [['ralt', L('Правый Alt', 'Right Alt')], ['rctrl', L('Правый Ctrl', 'Right Ctrl')],['dblctrl', L('Ctrl дважды', 'Ctrl twice')]], (v) => patchIsland({ key: v })));
+      app.appendChild(toggleField(L('Клавиши громкости — в островке', 'Volume keys show in the island'), isl.volKeys !== false, (v) => patchIsland({ volKeys: v })));
+      app.appendChild(toggleField(L('История буфера обмена', 'Clipboard history'), isl.clipboard !== false, (v) => patchIsland({ clipboard: v })));
+      app.appendChild(toggleField(L('«Не беспокоить» во время встреч', 'Do not disturb during meetings'), isl.dndMeetings !== false, (v) => patchIsland({ dndMeetings: v })));
+    }
+    app.appendChild(h(`<div class="note">${L('Тонкая линия у верхнего края: прогресс таймера «Помодоро», трек или скорое событие. Клики проходят сквозь неё. Короткое нажатие клавиши раскрывает панель с управлением, Esc или клик мимо — сворачивает. В полноэкранных играх и видео островок прячется.', 'A thin line at the top edge: Pomodoro progress, the current track or an upcoming event. Clicks go through it. A short tap of the hotkey opens a panel with controls; Esc or a click outside closes it. Hidden in full-screen games and videos.')}</div>`));
     // язык — настройка приложения, а не темы (окна перезагрузятся)
-    $('.app', el).appendChild(selectField(L('Язык', 'Language'), cfg.lang || 'auto', [['auto', L('Как в Windows', 'Same as Windows')], ['ru', 'Русский'], ['en', 'English']],
+    app.appendChild(selectField(L('Язык', 'Language'), cfg.lang || 'auto', [['auto', L('Как в Windows', 'Same as Windows')], ['ru', 'Русский'], ['en', 'English']],
       (v) => commit({ ...cfg, lang: v })));
   }
 

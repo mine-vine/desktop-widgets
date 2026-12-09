@@ -68,6 +68,10 @@
       const v = m[3];
       if (name === 'SUMMARY') cur.title = unescapeText(v);
       else if (name === 'LOCATION') cur.location = unescapeText(v);
+      // ссылка на созвон: Google кладёт её в X-GOOGLE-CONFERENCE, Outlook/Teams — в описание, иные — в URL
+      else if (name === 'DESCRIPTION') cur.description = unescapeText(v).slice(0, 4000);
+      else if (name === 'URL') cur.url = v;
+      else if (name === 'X-GOOGLE-CONFERENCE' || name === 'X-MICROSOFT-SKYPETEAMSMEETINGURL') cur.conf = v;
       else if (name === 'UID') cur.uid = v;
       else if (name === 'STATUS') cur.status = v.toUpperCase();
       else if (name === 'DTSTART') { const d = parseDate(v, params); if (d) { cur.start = d.date; cur.allDay = d.allDay; } }
@@ -147,7 +151,7 @@
   const ownEvents = (items) => (items || []).filter((x) => x.title && x.date).map((x) => {
     const [y, mo, d] = x.date.split('-').map(Number), [h, mi] = (x.time || '00:00').split(':').map(Number);
     const rr = { weekly: 'WEEKLY', monthly: 'MONTHLY', yearly: 'YEARLY' }[x.repeat];
-    return { title: x.title, start: new Date(y, mo - 1, d, h, mi), allDay: !x.time, duration: x.time ? 3600000 : DAY, rrule: rr ? { FREQ: rr } : null, color: x.color || null, own: true, itemId: x.id };
+    return { title: x.title, start: new Date(y, mo - 1, d, h, mi), allDay: !x.time, duration: x.time ? 3600000 : DAY, rrule: rr ? { FREQ: rr } : null, color: x.color || null, own: true, itemId: x.id, join: x.link || null };
   });
 
   /* ---------- загрузка календарей (через главный процесс: CORS) ---------- */
@@ -242,6 +246,16 @@
       html += `<div class="ev ${live ? 'is-live' : ''}" style="--c:${e.color || 'var(--accent)'}"><i></i><span class="tm ${e.allDay ? 'ad' : ''}">${when}</span><span class="tt"><span class="nm">${esc(e.title || L('Без названия', 'Untitled'))}</span>${sub ? `<span class="sb">${sub}</span>` : ''}</span></div>`;
     }
     return html;
+  };
+  // ссылка на онлайн-встречу (Zoom, Google Meet, Teams, Телемост, Webex, Jitsi) — для кнопки «Подключиться»
+  const MEET = /https?:\/\/[^\s"'<>]*?(?:zoom\.us\/(?:j|my|w|s)\/|meet\.google\.com\/|teams\.microsoft\.com\/(?:l\/meetup-join|meet)|teams\.live\.com\/meet|telemost\.yandex\.(?:ru|com)\/|[\w.-]*webex\.com\/|meet\.jit\.si\/)[^\s"'<>]*/i;
+  W.meetingLink = (e) => {
+    if (e.join && /^https?:\/\//i.test(e.join)) return e.join;   // своё событие: ссылку указали явно — любую
+    for (const s of [e.conf, e.url, e.location, e.description, e.title]) {
+      const m = s && MEET.exec(s);
+      if (m) return m[0].replace(/[).,;>\]]+$/, '');
+    }
+    return null;
   };
   W.isUpcoming = (e, now = new Date()) => e.end > now || (e.allDay && sameDay(e.start, now));
 

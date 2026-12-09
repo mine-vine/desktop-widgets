@@ -74,6 +74,9 @@ W.imageAccent = (src) => new Promise((resolve) => {
   img.onerror = () => resolve(null);
   img.src = src;
 });
+// островок жив (страница раз в 10 с отмечается в localStorage) — тогда он сам показывает напоминания
+// и конец помодоро карточкой, а виджеты не дублируют это уведомлением Windows
+W.islandAlive = () => Date.now() - (Number(localStorage.getItem('island:alive')) || 0) < 25000;
 W.chime = () => {
   try {
     const a = new AudioContext(), t = a.currentTime;

@@ -69,10 +69,17 @@ while ($true) {
         $cmd = $pending.Result
         if ($null -eq $cmd) { exit 0 }   # stdin закрыт — родитель умер
         if ($s) {
-            switch ($cmd.Trim()) {
-                'toggle' { $null = Await ($s.TryTogglePlayPauseAsync()) ([bool]) }
-                'next'   { $null = Await ($s.TrySkipNextAsync()) ([bool]) }
-                'prev'   { $null = Await ($s.TrySkipPreviousAsync()) ([bool]) }
+            switch -regex ($cmd.Trim()) {
+                '^toggle$' { $null = Await ($s.TryTogglePlayPauseAsync()) ([bool]) }
+                '^play$'   { $null = Await ($s.TryPlayAsync()) ([bool]) }
+                '^pause$'  { $null = Await ($s.TryPauseAsync()) ([bool]) }
+                '^next$'   { $null = Await ($s.TrySkipNextAsync()) ([bool]) }
+                '^prev$'   { $null = Await ($s.TrySkipPreviousAsync()) ([bool]) }
+                # перемотка: seek <секунды> (позиция — в тиках по 100 нс)
+                '^seek ([\d.]+)$' {
+                    $sec = [double]::Parse($matches[1], [Globalization.CultureInfo]::InvariantCulture)
+                    $null = Await ($s.TryChangePlaybackPositionAsync([long]($sec * 10000000))) ([bool])
+                }
             }
         }
         $pending = $stdin.ReadLineAsync()

@@ -1,7 +1,7 @@
 // Desktop Widgets — главный процесс Electron
 const {
   app, BrowserWindow, Tray, Menu, ipcMain, dialog, nativeImage, globalShortcut,
-  screen, shell, session, desktopCapturer, net,
+  screen, shell, session, desktopCapturer, net, clipboard,
 } = require('electron');
 const path = require('path');
 const fs = require('fs');
@@ -43,8 +43,22 @@ ipcMain.on('config:set', (e, cfg) => {
   const was = lang();
   config = cfg; saveConfig(); broadcast('config', cfg, e.sender);
   if (lang() !== was) applyLang();
-  syncFloats();
+  syncFloats(); syncIsland(); syncEq();
 });
+
+// ================= эквалайзер (Equalizer APO) =================
+// Источник правды — настройки виджета «Эквалайзер» в конфиге; пока тянут ползунок — eq:live без сохранения.
+const eq = require('./eq');
+eq.setDemo(DEMO);
+const eqWidget = () => config?.widgets?.find((w) => w.type === 'equalizer');
+function syncEq() {
+  const w = eqWidget();
+  if (!w) return eq.off();
+  const st = eq.apply({ enabled: w.options?.enabled !== false, bands: w.options?.bands || [] });
+  if (st.error) broadcast('eq', st);
+}
+ipcMain.handle('eq:status', async (_e, recheck) => { if (recheck) { await eq.refresh(); syncEq(); } return eq.status(); });
+ipcMain.handle('eq:live', (_e, s) => eq.apply(s));
 
 // ================= язык =================
 // config.lang: 'auto' (как в Windows) | 'ru' | 'en'. Окна читают язык при загрузке — при смене перезагружаем их.
@@ -59,6 +73,7 @@ function applyLang() {
   desk?.reload();
   editor?.reload();
   floats.forEach((w) => w.reload());
+  island?.reload();
   if (tray) { buildMenu(); tray.setToolTip('Desktop Widgets'); }
 }
 
@@ -113,6 +128,7 @@ setInterval(() => {
   } catch {}
 }, 1000);
 function fitDeskToScreen() {
+  if (island) island.setBounds(islandBounds());
   if (!desk) return;
   const wa = screen.getPrimaryDisplay().workArea;
   if (!deskLive) desktop.detach(desk);
@@ -173,6 +189,249 @@ function syncFloats() {
   }
 }
 
+// ================= островок сверху экрана =================
+// Тонкая линия у верхнего края (прозрачна для мыши): прогресс таймера, трек, скорое событие.
+// Одиночное нажатие клавиши (по умолчанию правый Alt) раскрывает панель; Esc или та же клавиша — сворачивает.
+// В полноэкранных программах островок прячется целиком.
+let island = null, islandOpen = false, islandTimer = null, islandFs = false, islandRect = null;
+const ISLAND = { w: 460, h: 420 };   // DIP; панель внутри меньше — лишнее прозрачно и не ловит клики (регион)
+// volKeys — клавиши громкости показывают пилюлю островка вместо плашки Windows; clipboard — история буфера в панели;
+// dndMeetings — «Не беспокоить» само включается, пока идёт встреча из календаря
+const islandCfg = () => ({ enabled: false, key: 'ralt', volKeys: true, clipboard: true, dndMeetings: true, ...(config?.island || {}) });
+function islandBounds() {
+  const d = screen.getPrimaryDisplay().bounds;
+  return { x: Math.round(d.x + (d.width - ISLAND.w) / 2), y: d.y, width: ISLAND.w, height: ISLAND.h };
+}
+function syncIsland() {
+  if (!islandCfg().enabled) {
+    if (island) { const w = island; island = null; islandOpen = false; w.destroy(); }
+    clearInterval(islandTimer); islandTimer = null;
+    syncVolKeys(); syncClip();
+    return;
+  }
+  if (!island) {
+    const win = new BrowserWindow({
+      ...islandBounds(), frame: false, transparent: true, resizable: false, movable: false, minimizable: false, maximizable: false,
+      fullscreenable: false, skipTaskbar: true, hasShadow: false, focusable: false, alwaysOnTop: true, show: false,
+      backgroundColor: '#00000000', title: 'Desktop Widgets', webPreferences: { preload: PRELOAD, contextIsolation: true, sandbox: false },
+    });
+    island = win; islandOpen = false;
+    win.setIgnoreMouseEvents(true);   // свёрнутый — только линия, клики проходят к программам под ней
+    win.loadFile(path.join(__dirname, 'renderer', 'island.html'));
+    win.once('ready-to-show', () => { if (!islandFs) win.showInactive(); win.setAlwaysOnTop(true, 'screen-saver'); });
+    win.webContents.on('console-message', (e) => { if (e.level === 'error') console.error('[island]', e.message); });
+    win.on('closed', () => { if (island === win) { island = null; islandOpen = false; } });
+    debugSnapshot(win, 'WIDGETS_ISLAND_SNAPSHOT');
+    volume('get');   // помощник громкости запускается ~2.5 с (компиляция) — заранее, чтобы пилюля показала уровень сразу
+  }
+  if (!islandTimer) islandTimer = setInterval(islandTick, 30);
+  syncVolKeys(); syncClip();
+}
+// клики окно ловит, только когда есть что нажимать: панель, пилюля громкости или карточка с кнопками
+let islandHover = false, islandCard = false;
+const islandMouse = () => island?.setIgnoreMouseEvents(!(islandOpen || islandHover || islandCard));
+function setIslandOpen(open) {
+  if (!island || islandOpen === open) return;
+  islandOpen = open; islandHover = false;
+  islandMouse();
+  if (!open) islandFocus(false);
+  kb.mouse = true;   // кнопка, которой открыли, ещё может быть зажата — «клик мимо» считаем со следующего нажатия
+  island.webContents.send('island', { open, hover: false });   // форму окна (линия / пилюля / панель) задаёт сама страница
+}
+// курсор на линии → окно начинает ловить мышь (колёсико — громкость), ушёл — снова пропускает клики
+function setIslandHover(on) {
+  if (!island || islandOpen || islandHover === on) return;
+  islandHover = on;
+  islandMouse();
+  island.webContents.send('island', { open: false, hover: on });
+}
+// карточка с кнопками («Подключиться», «Готово»…) выехала сама — её кнопки должны нажиматься
+ipcMain.on('island:card', (e, on) => {
+  if (!island || e.sender !== island.webContents) return;
+  islandCard = !!on;
+  if (islandCard) setIslandHover(false);
+  islandMouse();
+});
+// ввод текста (быстрое напоминание): окно островка обычно не берёт фокус, на время ввода — берёт,
+// а потом возвращает его окну, в котором вы работали
+let islandPrevFg = 0, islandFocused = false;
+function islandFocus(on) {
+  if (!island || islandFocused === on) return;
+  islandFocused = on;
+  if (on) { islandPrevFg = desktop.foreground(); island.setFocusable(true); island.focus(); }
+  else {
+    // фокус возвращаем, только если он всё ещё у островка (вы могли уже кликнуть в другое окно)
+    const mine = island.isFocused();
+    island.setFocusable(false);
+    if (mine) desktop.setForeground(islandPrevFg);
+    islandPrevFg = 0;
+  }
+}
+ipcMain.on('island:set', (_e, open) => setIslandOpen(!!open));
+ipcMain.on('island:focus', (_e, on) => { if (islandOpen) islandFocus(!!on); });
+
+// ================= громкость системы (helpers/volume.ps1, запускается при первом использовании) =================
+let volProc = null;
+const volQueue = [];
+function volume(cmd) {
+  if (!/^(get|mute|(step|set) -?\d*\.?\d+)$/.test(String(cmd))) return Promise.resolve(null);
+  if (!volProc) {
+    volProc = spawn('powershell.exe', ['-NoProfile', '-NoLogo', '-ExecutionPolicy', 'Bypass', '-File', path.join(HELPERS, 'volume.ps1')], { windowsHide: true });
+    lineReader(volProc, (m) => { onAudioDev(m); volQueue.shift()?.(m.error ? null : m); });
+    volProc.on('exit', () => { volProc = null; volQueue.splice(0).forEach((r) => r(null)); });
+  }
+  return new Promise((resolve) => { volQueue.push(resolve); volProc.stdin.write(cmd + '\n'); });
+}
+ipcMain.handle('volume', (_e, cmd) => volume(cmd));
+
+// сменилось устройство вывода (подключили наушники / отключили) — островок скажет; батарею наушников перечитаем
+let audioDev = null;
+function onAudioDev(m) {
+  if (!m?.dev) return;
+  if (audioDev && m.dev !== audioDev) { island?.webContents.send('audio-dev', { name: m.name || '' }); setTimeout(pollBt, 4000); }
+  audioDev = m.dev;
+}
+
+// Клавиши громкости на клавиатуре — глобальные горячие клавиши (RegisterHotKey, не перехватчик клавиатуры):
+// нажатие приходит нам, а не Windows, поэтому её плашка не появляется — громкость меняем сами и показываем пилюлю островка.
+// Удержание повторяем сами, пока клавиша зажата (GetAsyncKeyState).
+const VK_VOL = { VolumeMute: 0xAD, VolumeDown: 0xAE, VolumeUp: 0xAF };
+let volKeysOn = false, volHeld = null;
+async function volKey(cmd) {
+  const r = await volume(process.env.WIDGETS_VOLKEY_DRY ? 'get' : cmd);   // DRY — для проверки, не трогая громкость
+  if (r) island?.webContents.send('vol-key', r);
+}
+function volKeyPress(name) {
+  if (volHeld) return;   // уже держат — повторяет таймер ниже (повторы самой Windows не считаем)
+  const cmd = name === 'VolumeMute' ? 'mute' : name === 'VolumeUp' ? 'step 0.02' : 'step -0.02';
+  volKey(cmd);
+  const t0 = Date.now(), vk = VK_VOL[name];
+  volHeld = setInterval(() => {
+    const held = desktop.keyDown(vk) && Date.now() - t0 < 15000;
+    if (!held) { clearInterval(volHeld); volHeld = null; return; }
+    if (cmd !== 'mute' && Date.now() - t0 > 450) volKey(cmd);
+  }, 60);
+}
+function syncVolKeys() {
+  const want = !!island && islandCfg().enabled && islandCfg().volKeys !== false && !islandFs;
+  if (want === volKeysOn) return;
+  volKeysOn = want;
+  for (const name of Object.keys(VK_VOL)) {
+    if (!want) { globalShortcut.unregister(name); continue; }
+    if (!globalShortcut.register(name, () => volKeyPress(name))) console.error('volume key is taken by another app:', name);
+  }
+}
+
+// ================= история буфера обмена (только в памяти, последние 5) =================
+let clipT = null, clipSeqSeen = -1, clipItems = [], clipId = 0;
+const clipList = () => clipItems.map((x) => ({ id: x.id, kind: x.kind, text: x.kind === 'text' ? x.text.slice(0, 300) : '', thumb: x.thumb || '', size: x.w ? `${x.w}×${x.h}` : '' }));
+const sendClip = () => island?.webContents.send('clip', clipList());
+function clipTick() {
+  const seq = desktop.clipSeq();
+  if (seq === clipSeqSeen) return;
+  clipSeqSeen = seq;
+  try {
+    if (desktop.clipPrivate()) return;   // менеджер паролей попросил не сохранять
+    let item = null;
+    if (clipboard.availableFormats().some((f) => f.startsWith('image/'))) {
+      const img = clipboard.readImage();
+      if (!img.isEmpty()) {
+        const s = img.getSize(), small = img.resize({ width: 64 });
+        const hash = require('crypto').createHash('md5').update(small.toBitmap()).digest('hex');
+        item = { kind: 'img', img, w: s.width, h: s.height, thumb: img.resize({ height: Math.min(80, s.height) }).toDataURL(), key: `img:${s.width}x${s.height}:${hash}` };
+      }
+    }
+    if (!item) {
+      const text = clipboard.readText();
+      if (text && text.trim()) item = { kind: 'text', text: text.slice(0, 50000), key: 't:' + text.slice(0, 50000) };
+    }
+    if (!item) return;
+    clipItems = [{ ...item, id: ++clipId }, ...clipItems.filter((x) => x.key !== item.key)].slice(0, 5);
+    sendClip();
+  } catch {}
+}
+function syncClip() {
+  const want = !!island && islandCfg().clipboard !== false;
+  if (want && !clipT) { clipSeqSeen = -1; clipT = setInterval(clipTick, 700); clipTick(); }
+  if (!want && clipT) { clearInterval(clipT); clipT = null; clipItems = []; sendClip(); }
+}
+ipcMain.handle('clip:get', () => clipList());
+ipcMain.on('clip:copy', (_e, id) => {
+  const x = clipItems.find((i) => i.id === id);
+  if (!x) return;
+  if (x.kind === 'img') clipboard.writeImage(x.img); else clipboard.writeText(x.text);   // запись поднимет его наверх списка
+});
+
+// Клавиша вызова: срабатывает на короткое одиночное нажатие (не на Ctrl+C), «dblctrl» — на двойное нажатие любого Ctrl.
+const VK = { CTRL: 0x11, ALT: 0x12, LCTRL: 0xa2, RCTRL: 0xa3, RALT: 0xa5, ESC: 0x1b };
+const islandKeys = (k) => (k === 'ralt' ? [VK.RALT] : k === 'dblctrl' ? [VK.LCTRL, VK.RCTRL] : [VK.RCTRL]);
+const kb = { down: false, t0: 0, dirty: false, lastTap: 0, esc: false, mouse: false, fsCheck: 0, devCheck: 0, hoverT: 0, leaveT: 0 };
+// курсор относительно окна островка (DIP)
+function islandCursor() {
+  const p = screen.getCursorScreenPoint(), b = island.getBounds(), z = island.webContents.getZoomFactor();
+  return { x: (p.x - b.x) / z, y: (p.y - b.y) / z, w: b.width / z };
+}
+const inRect = (c, r) => !!r && c.x >= r.x && c.y >= r.y && c.x <= r.x + r.w && c.y <= r.y + r.h;
+// наведение: курсор задержался на линии (верхние 5 px, ширина линии) — так мышь, пролетающая к вкладкам, не цепляет островок
+function islandHoverTick(now) {
+  const c = islandCursor(), onLine = c.y >= 0 && c.y <= 5 && Math.abs(c.x - c.w / 2) <= 95;
+  if (!islandHover) {
+    if (!onLine) { kb.hoverT = 0; return; }
+    kb.hoverT ||= now;
+    if (now - kb.hoverT > 180) { kb.hoverT = 0; kb.leaveT = 0; setIslandHover(true); }
+    return;
+  }
+  if (onLine || inRect(c, islandRect)) { kb.leaveT = 0; return; }
+  kb.leaveT ||= now;
+  if (now - kb.leaveT > 350) { kb.leaveT = 0; setIslandHover(false); }
+}
+// клик мимо панели (окно островка не берёт фокус, поэтому blur не придёт — смотрим на кнопки мыши)
+function islandClickOutside() {
+  const m = [0x01, 0x02, 0x04].some(desktop.keyDown);
+  const pressed = m && !kb.mouse;
+  kb.mouse = m;
+  return pressed && !!islandRect && !inRect(islandCursor(), islandRect);
+}
+function islandTick() {
+  if (!island) return;
+  try {
+    const now = Date.now();
+    // полноэкранная программа впереди — прячемся (раз в секунду хватает)
+    if (now - kb.fsCheck > 1000) {
+      kb.fsCheck = now;
+      const fs = desktop.foregroundFullscreen();
+      if (fs !== islandFs) {
+        islandFs = fs;
+        if (fs) { setIslandOpen(false); setIslandHover(false); island.hide(); } else { island.showInactive(); island.setAlwaysOnTop(true, 'screen-saver'); }
+        island.webContents.send('island', { fs });   // спрятан — важное островок продублирует уведомлением Windows
+        syncVolKeys();   // в полноэкранной игре клавиши громкости — снова Windows (её плашку там видно)
+      }
+      // устройство вывода сменилось (подключили наушники) — сверяемся раз в 2 с
+      if (now - kb.devCheck > 2000) { kb.devCheck = now; volume('get'); }
+    }
+    const key = islandCfg().key, vks = islandKeys(key);
+    const ignore = [...vks, VK.CTRL, VK.ALT, ...(key === 'ralt' ? [VK.LCTRL] : [])];   // правый Alt в некоторых раскладках = Ctrl+Alt
+    const isDown = vks.some(desktop.keyDown);
+    if (isDown) {
+      if (!kb.down) { kb.down = true; kb.t0 = now; kb.dirty = false; }
+      if (!kb.dirty && desktop.otherKeyDown(ignore)) kb.dirty = true;
+    } else if (kb.down) {
+      kb.down = false;
+      if (!kb.dirty && now - kb.t0 < 450 && !islandFs) {
+        if (key !== 'dblctrl') setIslandOpen(!islandOpen);
+        else if (now - kb.lastTap < 400) { kb.lastTap = 0; setIslandOpen(!islandOpen); }
+        else kb.lastTap = now;
+      }
+    }
+    // окно островка не берёт фокус (чтобы не мешать вводу), поэтому Esc ловим так же
+    const esc = islandOpen && desktop.keyDown(VK.ESC);
+    if (esc && !kb.esc) setIslandOpen(false);
+    kb.esc = esc;
+    if (islandOpen && islandClickOutside()) setIslandOpen(false);
+    if (!islandOpen && !islandFs && !islandCard) islandHoverTick(now);   // над карточкой колёсико не нужно — там кнопки
+  } catch (e) { console.error('island:', e); }
+}
+
 // Перетаскивание окна «поверх всех»: пока кнопка мыши зажата на карточке, окно едет за курсором.
 // (CSS-область перетаскивания не годится: в ней перестают нажиматься кнопки виджета)
 let floatDrag = null;
@@ -196,7 +455,8 @@ ipcMain.on('float:drag', (e, on) => {
 // Форма окна = прямоугольники виджетов: клики мимо виджетов уходят на рабочий стол.
 ipcMain.on('region:set', (e, rects) => {
   const win = BrowserWindow.fromWebContents(e.sender);
-  if (!win || (win !== desk && ![...floats.values()].includes(win))) return;
+  if (!win || (win !== desk && win !== island && ![...floats.values()].includes(win))) return;
+  if (win === island) islandRect = rects[0] || null;   // для «клик мимо — свернуть»
   const k = screen.getPrimaryDisplay().scaleFactor * win.webContents.getZoomFactor();
   try {
     desktop.setRegion(win, rects.map((r) => ({
@@ -319,7 +579,7 @@ function startMedia() {
 }
 // демо-режим: выдуманные треки с обложками из папки демо (cover.png, cover2.png…), позиция идёт сама.
 // «Следующий трек» (кнопка виджета или WIDGETS_DEMO_TRACK_MS) меняет трек — видно, как акцент следует за обложкой.
-let demoNext = null;
+let demoNext = null, demoSeek = null;
 function demoMedia() {
   const tracks = [['Northern Lights', 'Aurora Waves', 'cover.png'], ['Deep Blue', 'Tidal Echo', 'cover2.png'], ['Evergreen', 'Forest Avenue', 'cover3.png']]
     .map(([title, artist, f]) => { try { return { title, artist, thumb: 'data:image/png;base64,' + fs.readFileSync(path.join(DEMO, f)).toString('base64') }; } catch { return null; } })
@@ -334,13 +594,17 @@ function demoMedia() {
     broadcast('media', lastMedia);
   };
   demoNext = (d = 1) => { i = (i + d + tracks.length) % tracks.length; t0 = Date.now(); tick(true); };
+  demoSeek = (sec) => { t0 = Date.now() - Math.min(sec, 213) * 1000; tick(false); };
   tick(true); setInterval(() => tick(false), 5000);
   if (process.env.WIDGETS_DEMO_TRACK_MS) setInterval(() => demoNext(), Number(process.env.WIDGETS_DEMO_TRACK_MS));
 }
 ipcMain.handle('media:get', () => ({ ...lastMedia, thumb: lastThumb }));
 ipcMain.on('media:cmd', (_e, cmd) => {
   if (demoNext && (cmd === 'next' || cmd === 'prev')) return demoNext(cmd === 'next' ? 1 : -1);
-  if (mediaProc && ['toggle', 'next', 'prev'].includes(cmd)) mediaProc.stdin.write(cmd + '\n');
+  if (demoSeek && /^seek \d+(\.\d+)?$/.test(cmd)) return demoSeek(+cmd.slice(5));
+  // seek N — перемотка на N секунд (островок: клик по полоске трека)
+  // play / pause — «Кнопка» на рабочем столе: «включить музыку» не должна её выключать, если уже играет
+  if (mediaProc && (['toggle', 'play', 'pause', 'next', 'prev'].includes(cmd) || /^seek \d+(\.\d+)?$/.test(cmd))) mediaProc.stdin.write(cmd + '\n');
 });
 
 function lineReader(proc, onJson) {
@@ -531,7 +795,8 @@ app.whenReady().then(() => {
     desktopCapturer.getSources({ types: ['screen'] }).then((s) => cb({ video: s[0], audio: 'loopback' })).catch(() => cb({}));
   });
   createDesk();
-  syncFloats();
+  syncFloats(); syncIsland();
+  eq.refresh().then(syncEq);
   tray = new Tray(trayIcon());
   tray.setToolTip('Desktop Widgets');
   tray.on('click', openEditor);
@@ -548,6 +813,6 @@ app.whenReady().then(() => {
 });
 // повторный запуск (ярлык, когда виджеты уже работают) — просто показать окно настройки
 app.on('second-instance', openEditor);
-app.on('before-quit', () => { app.isQuitting = true; mediaProc?.kill(); netProc?.kill(); });
+app.on('before-quit', () => { app.isQuitting = true; mediaProc?.kill(); netProc?.kill(); volProc?.kill(); });
 app.on('will-quit', () => globalShortcut.unregisterAll());
 app.on('window-all-closed', (e) => e.preventDefault());

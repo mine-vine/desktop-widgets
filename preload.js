@@ -1,6 +1,6 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
-const CHANNELS = ['config', 'media', 'sys', 'bt', 'net', 'wallpaper'];
+const CHANNELS = ['config', 'media', 'sys', 'bt', 'net', 'wallpaper', 'island', 'vol-key', 'audio-dev', 'clip', 'eq'];
 
 contextBridge.exposeInMainWorld('api', {
   lang: ipcRenderer.sendSync('lang:get'),   // язык интерфейса нужен сразу, до отрисовки
@@ -24,5 +24,13 @@ contextBridge.exposeInMainWorld('api', {
   fetchText: (url) => ipcRenderer.invoke('fetch:text', url),
   setRegion: (rects) => ipcRenderer.send('region:set', rects),
   floatDrag: (on) => ipcRenderer.send('float:drag', on),   // окно «поверх всех» тянут мышью за карточку
+  islandSet: (open) => ipcRenderer.send('island:set', open),
+  islandFocus: (on) => ipcRenderer.send('island:focus', on),   // на время ввода текста окно островка берёт фокус
+  islandCard: (on) => ipcRenderer.send('island:card', on),     // выехала карточка с кнопками — окно ловит клики
+  volume: (cmd) => ipcRenderer.invoke('volume', cmd),           // 'get' | 'mute' | 'step 0.02' | 'set 0.5' → { vol, mute, name }
+  clipGet: () => ipcRenderer.invoke('clip:get'),                // история буфера обмена (последние 5)
+  clipCopy: (id) => ipcRenderer.send('clip:copy', id),
+  eqStatus: (recheck) => ipcRenderer.invoke('eq:status', recheck),   // Equalizer APO: { found, error }
+  eqLive: (s) => ipcRenderer.invoke('eq:live', s),                   // { enabled, bands[10] } — пока тянут ползунок
   openEditor: () => ipcRenderer.send('editor:open'),
 });

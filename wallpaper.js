@@ -37,7 +37,7 @@ function findWeConfig() {
 
 function weSelection() {
   const cfgPath = findWeConfig();
-  if (!cfgPath || !desktop.hasWindowClass('WPEDesktopDX11Window')) return null;
+  if (!cfgPath || !desktop.hasWindowClass(desktop.WE_WINDOW)) return null;
   let cfg; try { cfg = readJson(cfgPath); } catch { return null; }
   for (const user of Object.values(cfg)) {
     const sel = user?.general?.wallpaperconfig?.selectedwallpapers;

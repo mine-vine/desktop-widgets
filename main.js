@@ -88,7 +88,7 @@ function wantLive() {
   if (wallSource === null) wallSource = wallpaper.info().source;
   if (mode === 'off') return false;
   // «Авто»: живое стекло, если на рабочем столе есть окно Wallpaper Engine — даже если его настройки прочитать не вышло
-  if (weRunning === null) weRunning = desktop.hasWindowClass('WPEDesktopDX11Window');
+  if (weRunning === null) weRunning = desktop.hasWindowClass(desktop.WE_WINDOW);
   return mode === 'on' || wallSource === 'wallpaper-engine' || weRunning;
 }
 function attachDesk() {
@@ -449,7 +449,7 @@ function sendWallpaper() {
 }
 let wallPrint = '';
 setInterval(() => {
-  try { weRunning = desktop.hasWindowClass('WPEDesktopDX11Window'); } catch {}
+  try { weRunning = desktop.hasWindowClass(desktop.WE_WINDOW); } catch {}
   const fp = wallpaper.fingerprint();
   if (wallPrint && fp !== wallPrint) { wallSource = wallpaper.info().source; sendWallpaper(); }
   wallPrint = fp;

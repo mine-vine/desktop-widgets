@@ -100,15 +100,17 @@ function setRegion(win, rects) {
   if (!SetWindowRgn(hwndOf(win), rgn, true)) DeleteObject(rgn); // при успехе регионом владеет система
 }
 
-// Есть ли где-нибудь (в т.ч. внутри рабочего стола) окно такого класса — например, рендер Wallpaper Engine
+// Есть ли где-нибудь (в т.ч. внутри рабочего стола) окно такого класса — например, рендер Wallpaper Engine.
+// cls — имя класса или RegExp (у Wallpaper Engine класс зависит от типа обоев: DX11 — сцены и видео, CEF — веб)
 function hasWindowClass(cls) {
-  if (FindWindowW(cls, null)) return true;
+  if (typeof cls === 'string' && FindWindowW(cls, null)) return true;
+  const match = typeof cls === 'string' ? (s) => s === cls : (s) => cls.test(s);
   let found = false;
   // в Windows 11 24H2+ WorkerW — дочернее окно Progman, поэтому обходим всё дерево окон
   const buf = Buffer.alloc(512);
   EnumChildWindows(GetDesktopWindow(), (h) => {
     const n = GetClassNameW(h, buf, 256);
-    if (n > 0 && buf.toString('utf16le', 0, n * 2) === cls) { found = true; return false; }
+    if (n > 0 && match(buf.toString('utf16le', 0, n * 2))) { found = true; return false; }
     return true;
   }, 0);
   return found;
@@ -165,4 +167,7 @@ function isSunk(win) {
   return x === host;
 }
 
-module.exports = { attach, detach, isAttached, findDesktopHost, setRegion, hasWindowClass, own, disown, isOwned, sink, isSunk, setCaptureExcluded };
+// окно обоев Wallpaper Engine: WPEDesktopDX11Window (сцены, видео), WPEDesktopCEFWindow (веб) и т.п.
+const WE_WINDOW = /^WPEDesktop.*Window$/;
+
+module.exports = { WE_WINDOW, attach, detach, isAttached, findDesktopHost, setRegion, hasWindowClass, own, disown, isOwned, sink, isSunk, setCaptureExcluded };

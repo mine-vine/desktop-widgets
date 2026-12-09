@@ -1,6 +1,6 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
-const CHANNELS = ['config', 'media', 'sys', 'bt', 'net', 'wallpaper', 'island', 'vol-key', 'audio-dev', 'clip', 'eq'];
+const CHANNELS = ['config', 'media', 'sys', 'bt', 'net', 'wallpaper', 'island', 'vol-key', 'audio-dev', 'clip', 'eq', 'notif'];
 
 contextBridge.exposeInMainWorld('api', {
   lang: ipcRenderer.sendSync('lang:get'),   // язык интерфейса нужен сразу, до отрисовки
@@ -32,5 +32,6 @@ contextBridge.exposeInMainWorld('api', {
   clipCopy: (id) => ipcRenderer.send('clip:copy', id),
   eqStatus: (recheck) => ipcRenderer.invoke('eq:status', recheck),   // Equalizer APO: { found, error }
   eqLive: (s) => ipcRenderer.invoke('eq:live', s),                   // { enabled, bands[10] } — пока тянут ползунок
+  notifOpen: (aumid) => ipcRenderer.send('notif:open', aumid),      // открыть программу уведомления
   openEditor: () => ipcRenderer.send('editor:open'),
 });

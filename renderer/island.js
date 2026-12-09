@@ -35,7 +35,11 @@
   /* ---------- тема ---------- */
   const theme = () => {
     const t = cfg.theme || {}, r = document.documentElement.style;
-    r.setProperty('--accent', (t.coverAccent && coverColor) || t.accent || '#7c5cff');
+    const acc = (t.coverAccent && coverColor) || t.accent || '#7c5cff';
+    r.setProperty('--accent', acc);
+    // текст на кнопке цвета акцента: на светлом акценте (белая тема) — тёмный, иначе белый
+    const m = String(acc).match(/^rgba?\((\d+)\D+(\d+)\D+(\d+)/i), [ar, ag, ab] = m ? m.slice(1).map(Number) : W.hexToRgb(acc);
+    r.setProperty('--on-accent', (0.299 * ar + 0.587 * ag + 0.114 * ab) > 170 ? '#111' : '#fff');
     r.setProperty('--card-rgb', W.hexToRgb(t.card).join(','));
     r.setProperty('--card-a', Math.max(Number(t.opacity ?? 0.6), 0.9));   // поверх программ — плотная, чтобы читалась
     r.setProperty('--text', t.text || '#fff');
@@ -287,7 +291,7 @@
       $('.pill .alert').style.setProperty('--c', p.color);
       const box = $('.a-btns'); box.innerHTML = '';
       if (card) {
-        for (const a of p.actions) box.appendChild(btn(a.label, a.primary ? 'primary' : '', () => { try { a.run?.(); } finally { nextPeek(); } }));
+        for (const a of p.actions) box.appendChild(btn(a.label, a.primary ? 'primary' : '', () => { try { a.run?.(); } finally { nextPeek(); } })).title = a.title || '';
         box.appendChild(btn('✕', 'x', () => nextPeek())).title = L('Закрыть', 'Close');
       }
       peekT = setTimeout(nextPeek, p.ttl || 5000);
@@ -340,6 +344,26 @@
     else peek('vol', L('Звук: ', 'Sound: ') + (type || short), 'var(--accent)', { sub: type && type !== short ? short : '' });
   };
   window.api.on('audio-dev', onAudioDev);
+
+  /* ---------- уведомления Windows: выезжают из островка ---------- */
+  const muted = () => (cfg.island?.notifMute || []).map((x) => String(x).trim().toLowerCase()).filter(Boolean);
+  const muteApp = (app) => {
+    const list = [...new Set([...(cfg.island?.notifMute || []), app])];
+    cfg = { ...cfg, island: { ...(cfg.island || {}), notifMute: list } };
+    window.api.setConfig(cfg);
+  };
+  const onNotif = (n) => {
+    if (!n || n.status || cfg.island?.notifications === false) return;
+    const app = n.app || '';
+    if (muted().includes(app.toLowerCase())) return;
+    // заголовок уже содержит имя программы (или его нет) — не повторяем
+    const title = n.title || app, sub = [title !== app ? app : '', n.body].filter(Boolean).join(' · ');
+    const actions = [];
+    if (n.aumid) actions.push({ label: L('Открыть', 'Open'), primary: true, run: () => window.api.notifOpen(n.aumid) });
+    if (app) actions.push({ label: L('Отключить', 'Mute'), title: L('Больше не показывать уведомления от ', 'Stop showing notifications from ') + app, run: () => muteApp(app) });
+    peek('bell', title, 'var(--accent)', { sub, img: n.icon || '', kind: 'notif', ttl: 7000, actions, notify: false, tag: 'notif:' + app });   // от одной программы — показываем последнее
+  };
+  window.api.on('notif', onNotif);
   const onBt = (list) => {
     btList = Array.isArray(list) ? list : [];
     for (const [k] of warns) if (k.startsWith('bt:')) warns.delete(k);
@@ -649,5 +673,5 @@
   setInterval(() => { checkMeetings(); checkReminders(); }, 15000);
   checkReminders();
   draw(); mode();
-  window.__island = { peek, parseReminder, parseCommand, qtStart, checkMeetings, checkReminders, setTimer, timer, hm, queue: () => peeks.map((p) => p.text), state: () => ({ open, hover, fsNow, dnd: dndOn(), held: held.length, clips: clips.length }), dndToggle, onMedia, showTrack, onAudioDev, onCharging, onClips, skip: () => nextPeek() };   // для отладки
+  window.__island = { peek, parseReminder, parseCommand, qtStart, checkMeetings, checkReminders, setTimer, timer, hm, queue: () => peeks.map((p) => p.text), state: () => ({ open, hover, fsNow, dnd: dndOn(), held: held.length, clips: clips.length }), dndToggle, onMedia, showTrack, onAudioDev, onCharging, onClips, onNotif, skip: () => nextPeek() };   // для отладки
 })();

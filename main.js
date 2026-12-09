@@ -197,7 +197,7 @@ let island = null, islandOpen = false, islandTimer = null, islandFs = false, isl
 const ISLAND = { w: 460, h: 420 };   // DIP; панель внутри меньше — лишнее прозрачно и не ловит клики (регион)
 // volKeys — клавиши громкости показывают пилюлю островка вместо плашки Windows; clipboard — история буфера в панели;
 // dndMeetings — «Не беспокоить» само включается, пока идёт встреча из календаря
-const islandCfg = () => ({ enabled: false, key: 'ralt', volKeys: true, clipboard: true, dndMeetings: true, ...(config?.island || {}) });
+const islandCfg = () => ({ enabled: false, key: 'ralt', volKeys: true, clipboard: true, dndMeetings: true, notifications: true, ...(config?.island || {}) });
 function islandBounds() {
   const d = screen.getPrimaryDisplay().bounds;
   return { x: Math.round(d.x + (d.width - ISLAND.w) / 2), y: d.y, width: ISLAND.w, height: ISLAND.h };
@@ -206,7 +206,7 @@ function syncIsland() {
   if (!islandCfg().enabled) {
     if (island) { const w = island; island = null; islandOpen = false; w.destroy(); }
     clearInterval(islandTimer); islandTimer = null;
-    syncVolKeys(); syncClip();
+    syncVolKeys(); syncClip(); syncNotif();
     return;
   }
   if (!island) {
@@ -225,7 +225,7 @@ function syncIsland() {
     volume('get');   // помощник громкости запускается ~2.5 с (компиляция) — заранее, чтобы пилюля показала уровень сразу
   }
   if (!islandTimer) islandTimer = setInterval(islandTick, 30);
-  syncVolKeys(); syncClip();
+  syncVolKeys(); syncClip(); syncNotif();
 }
 // клики окно ловит, только когда есть что нажимать: панель, пилюля громкости или карточка с кнопками
 let islandHover = false, islandCard = false;
@@ -356,6 +356,26 @@ function syncClip() {
   if (!want && clipT) { clearInterval(clipT); clipT = null; clipItems = []; sendClip(); }
 }
 ipcMain.handle('clip:get', () => clipList());
+// Уведомления Windows в островке: помощник читает центр уведомлений и присылает новые.
+// В демо-копии не запускаем (там нельзя показывать настоящие уведомления), если не попросили WIDGETS_NOTIF=1.
+let notifProc = null;
+function syncNotif() {
+  const want = !!island && islandCfg().notifications !== false && (!DEMO || process.env.WIDGETS_NOTIF === '1');
+  if (want && !notifProc) {
+    const p = spawn('powershell.exe', ['-NoProfile', '-NoLogo', '-ExecutionPolicy', 'Bypass', '-File', path.join(HELPERS, 'notif.ps1')], { windowsHide: true });
+    notifProc = p;
+    lineReader(p, (m) => island?.webContents.send('notif', m));
+    // упал — перезапуск через 10 с (если всё ещё нужен); статус «нет доступа» — выходит сам, не перезапускаем
+    p.on('exit', (code) => { if (notifProc === p) { notifProc = null; if (code && !app.isQuitting) setTimeout(syncNotif, 10000); } });
+  }
+  if (!want && notifProc) { const p = notifProc; notifProc = null; p.kill(); }
+}
+app.on('will-quit', () => notifProc?.kill());
+// клик по уведомлению в островке — открываем его программу (через её AppUserModelID, как меню «Пуск»)
+ipcMain.on('notif:open', (_e, aumid) => {
+  if (typeof aumid !== 'string' || !aumid || /["\r\n]/.test(aumid)) return;
+  spawn('explorer.exe', ['shell:AppsFolder\\' + aumid], { detached: true, stdio: 'ignore' }).unref();
+});
 ipcMain.on('clip:copy', (_e, id) => {
   const x = clipItems.find((i) => i.id === id);
   if (!x) return;

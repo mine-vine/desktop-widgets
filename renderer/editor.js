@@ -525,6 +525,15 @@
       app.appendChild(toggleField(L('Клавиши громкости — в островке', 'Volume keys show in the island'), isl.volKeys !== false, (v) => patchIsland({ volKeys: v })));
       app.appendChild(toggleField(L('История буфера обмена', 'Clipboard history'), isl.clipboard !== false, (v) => patchIsland({ clipboard: v })));
       app.appendChild(toggleField(L('«Не беспокоить» во время встреч', 'Do not disturb during meetings'), isl.dndMeetings !== false, (v) => patchIsland({ dndMeetings: v })));
+      app.appendChild(toggleField(L('Уведомления Windows — в островке', 'Windows notifications in the island'), isl.notifications !== false, (v) => patchIsland({ notifications: v })));
+      if (isl.notifications !== false) {
+        // программы, от которых уведомления в островке не показывать (кнопка «Скрыть» на карточке добавляет сюда же)
+        const mute = h(`<input class="inp" placeholder="${L('Например: Discord, Outlook', 'e.g. Discord, Outlook')}">`);
+        mute.value = (isl.notifMute || []).join(', ');
+        mute.onchange = () => patchIsland({ notifMute: mute.value.split(',').map((s) => s.trim()).filter(Boolean) });
+        app.appendChild(field(L('Не показывать от программ', 'Mute apps'), mute));
+        app.appendChild(h(`<div class="note tip" style="padding:0 0 6px;border:0">${L('Чтобы снизу не выскакивали те же уведомления, включите в Windows «Не беспокоить» (Параметры → Система → Уведомления) — в островке они всё равно появятся.', 'To stop the same notifications popping up at the bottom, turn on Do not disturb in Windows (Settings → System → Notifications) — they will still appear in the island.')}</div>`));
+      }
     }
     app.appendChild(h(`<div class="note">${L('Тонкая линия у верхнего края: прогресс таймера «Помодоро», трек или скорое событие. Клики проходят сквозь неё. Короткое нажатие клавиши раскрывает панель с управлением, Esc или клик мимо — сворачивает. В полноэкранных играх и видео островок прячется.', 'A thin line at the top edge: Pomodoro progress, the current track or an upcoming event. Clicks go through it. A short tap of the hotkey opens a panel with controls; Esc or a click outside closes it. Hidden in full-screen games and videos.')}</div>`));
     // язык — настройка приложения, а не темы (окна перезагрузятся)

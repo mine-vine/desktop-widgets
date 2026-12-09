@@ -286,8 +286,11 @@
 .wt-photos .p-stage, .wt-photos .p-stage img { position: absolute; inset: 0; width: 100%; height: 100%; }
 .wt-photos .p-stage img { object-fit: var(--fit, cover); opacity: 0; transition: opacity 1.2s ease; cursor: pointer; }
 .wt-photos .p-stage img.on { opacity: 1; }
-/* «Целиком»: у самого фото тоже скруглённые углы (чуть меньше, чем у карточки), лёгкая тень */
-.wt-photos .content.contain .p-stage img { object-fit: fill; border-radius: max(10px, calc(var(--radius) * .6)); box-shadow: 0 4px 16px rgba(0, 0, 0, .25); }
+/* фото всегда со скруглёнными углами — даже в темах с прямыми углами карточек (например, «Минимализм») */
+.wt-photos .p-stage { border-radius: max(var(--radius), 18px); overflow: hidden; }
+/* «Целиком»: скругляется само фото (чуть меньше, чем карточка), лёгкая тень */
+.wt-photos .content.contain .p-stage { border-radius: 0; overflow: visible; }
+.wt-photos .content.contain .p-stage img { object-fit: fill; border-radius: max(14px, calc(var(--radius) * .6)); box-shadow: 0 4px 16px rgba(0, 0, 0, .25); }
 .wt-photos .p-empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; font-size: 14px; text-align: center; }
 .wt-photos .p-empty svg { width: 46px; height: 46px; fill: none; stroke: var(--muted); stroke-width: 1.3; stroke-linejoin: round; }
 
